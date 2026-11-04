@@ -171,6 +171,42 @@ window.__ModuleLoader__.load({
 .ofmq-main .ofmq-empty,
 .ofmq-main-sec-credits .crh-empty { padding:20px 14px; }
 
+/* ── 首屏三块指标 ──────────────────────────────────────────────
+   一进来先回答「还剩多少 / 铺了多少条 / 今天跑了多少」。三块等宽网格，
+   数字用 tabular-nums 对齐——否则 4 秒轮询刷新时数字会左右跳。 */
+.ofmq-kpi { display:grid; grid-template-columns:1.3fr 1fr 1fr; gap:8px;
+  padding:0 14px 10px; }
+.ofmq-kpi-tile { display:flex; flex-direction:column; gap:2px; min-width:0;
+  padding:10px 12px; border-radius:var(--dsw-radius-md,12px);
+  border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2,rgba(127,127,127,.18)));
+  background:var(--dsw-alias-settings-card-fill,rgba(127,127,127,.06)); }
+.ofmq-kpi-label { font-size:11px; color:var(--dsw-alias-label-secondary);
+  letter-spacing:.02em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ofmq-kpi-value { display:flex; align-items:baseline; gap:4px; font-size:20px;
+  font-weight:600; line-height:1.15; font-variant-numeric:tabular-nums;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ofmq-kpi-value small { font-size:11px; font-weight:500; opacity:.68; }
+.ofmq-kpi-foot { font-size:11px; opacity:.62; font-variant-numeric:tabular-nums;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ofmq-kpi-stale .ofmq-kpi-foot { color:var(--dsw-alias-warning,#e0a030); opacity:1; }
+.ofmq-kpi-warn .ofmq-kpi-foot { color:var(--dsw-alias-warning,#e0a030); opacity:1; }
+
+/* ── 折叠组：低频内容收进来，首屏只留指标和渠道卡 ───────────── */
+.ofmq-fold { display:flex; flex-direction:column; min-width:0; }
+.ofmq-fold-head { cursor:pointer; user-select:none; display:flex; align-items:center;
+  gap:6px; }
+.ofmq-fold-head:hover { opacity:.82; }
+.ofmq-fold-caret { width:10px; font-size:10px; opacity:.7; }
+.ofmq-fold-count { margin-left:auto; font-weight:400; opacity:.6;
+  font-variant-numeric:tabular-nums; }
+.ofmq-fold-body { display:flex; flex-direction:column; gap:10px; padding:0 0 6px; }
+/* 47 行明细自己滚，不靠折叠组把整页顶长 */
+.ofmq-folds-scroll { display:flex; flex-direction:column; gap:6px; max-height:44vh;
+  overflow-y:auto; overscroll-behavior:contain; padding-right:2px; }
+.ofmq-block { display:flex; flex-direction:column; gap:6px; min-width:0; }
+.ofmq-sub { font-size:11px; font-weight:600; opacity:.66; padding:6px 2px 2px; }
+.ofmq-search { width:100%; text-align:left; padding:4px 8px; }
+
 /* WB Proxy 看板：整页 iframe，不再固定 720px 上限，撑满剩下的高度 */
 .ofmq-main-wb { flex:1 1 auto; display:flex; flex-direction:column; height:100%;
   min-height:0; }
@@ -300,6 +336,39 @@ window.__ModuleLoader__.load({
       if (diff < 3600_000) return `${Math.round(diff / 60_000)} ${t('分钟前', 'min ago')}`
       if (diff < 86400_000) return `${Math.round(diff / 3600_000)} ${t('小时前', 'h ago')}`
       return `${Math.round(diff / 86400_000)} ${t('天前', 'd ago')}`
+    }
+
+    /**
+     * 首屏三块指标的唯一计算入口。抽成纯函数是为了能单独断言——
+     * 「什么时候才允许把余额加起来」这件事写错，面板就会显示一个谁也没见过的
+     * 数字：上游多数渠道只回剩余不回总额，单位还可能是 credits / 次数 / 未知。
+     * 规则：**每个渠道都给出了数值、且单位一致**才求和，否则退回渠道数。
+     */
+    function summarizeKpi(status) {
+      const channels = Array.isArray(status?.channels) ? status.channels : []
+      const values = channels.map(card => (typeof card.remaining === 'number' ? card.remaining : null))
+      const summable = values.length > 0 && values.every(value => value !== null)
+      const units = [...new Set(channels
+        .map(card => String(card.unit ?? ''))
+        .filter(unit => unit !== '' && unit !== 'unknown'))]
+      const times = channels.map(card => Number(card.refreshedAt) || 0).filter(at => at > 0)
+      const balanceAt = times.length > 0 ? Math.max(...times) : 0
+      const daily = Array.isArray(status?.daily) ? status.daily : []
+      const today = daily.length > 0 ? Number(daily[daily.length - 1].requests) || 0 : 0
+      return {
+        channelCount: channels.length,
+        usable: channels.filter(card => card.enabled !== false).length,
+        canSum: summable && units.length <= 1,
+        total: summable ? values.reduce((sum, value) => sum + value, 0) : 0,
+        unit: units.length === 1 ? units[0] : '',
+        endpoints: Number(status?.totals?.endpoints) || 0,
+        known: Number(status?.totals?.known) || 0,
+        todayRequests: daily.length > 0 ? today : (Number(status?.totals?.calls) || 0),
+        failures: Array.isArray(status?.failures) ? status.failures.length : 0,
+        blocked: Number(status?.totals?.blocked) || 0,
+        balanceAt,
+        balanceStale: balanceAt > 0 && Date.now() - balanceAt > 5 * 60 * 1000,
+      }
     }
 
     /**
@@ -466,8 +535,12 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState('')
       const [notice, setNotice] = useState('')
       const [filter, setFilter] = useState('')
-      // 模型级用量默认折叠：主视图是渠道账号余额。
-      const [showModels, setShowModels] = useState(false)
+      // 首屏只留「还有多少 / 铺了多少条 / 今天跑了多少」+ 渠道卡；三组低频信息
+      // 收进折叠（渐进披露）：兜底策略、用量与趋势、多车道与切换。原来八块内容
+      // 平铺在一屏里，读的人要先读完两段说明才看得见余额本身。
+      const [showStrategy, setShowStrategy] = useState(false)
+      const [showUsage, setShowUsage] = useState(false)
+      const [showLanes, setShowLanes] = useState(false)
 
       const rows = useMemo(() => {
         const all = Array.isArray(status?.endpoints) ? status.endpoints : []
@@ -566,30 +639,24 @@ window.__ModuleLoader__.load({
         : createElement('div', { className: 'ofmq-list' },
             channelCards.map(card => createElement(ChannelCard, { key: card.provider, card })))
 
-      // 次级视图：模型级用量（默认折叠——它回答的是「用了多少」，不是「还剩多少」）。
+      // 次级视图：模型级用量。外层「用量与趋势」折叠已经负责开关，这里不再套
+      // 第二层折叠——两层开关只会让人多点一次。47 行靠自己滚动，不把整页顶长。
       const modelList = rows.length === 0
         ? null
-        : createElement('div', null,
-            createElement('div', { className: 'ofmq-section', style: { cursor: 'pointer' },
-              onClick: () => setShowModels(value => !value) },
-              `${showModels ? '▾' : '▸'} ${t('模型用量明细', 'per-model usage')} (${rows.length})`),
-            showModels
-              ? createElement('div', { className: 'ofmq-list' },
-                  createElement('input', {
-                    className: 'ofmq-btn',
-                    style: { width: '100%', textAlign: 'left', padding: '3px 8px' },
-                    placeholder: t('搜索模型 / 接口…', 'filter models…'),
-                    value: filter,
-                    onChange: event => setFilter(event.target.value),
-                  }),
-                  rows.map(row => createElement(QuotaRow, { key: row.key, row })),
-                )
-              : null,
+        : createElement('div', { className: 'ofmq-folds-scroll' },
+            createElement('input', {
+              className: 'ofmq-btn ofmq-search',
+              placeholder: t('搜索模型 / 接口…', 'filter models…'),
+              value: filter,
+              onChange: event => setFilter(event.target.value),
+            }),
+            createElement('div', { className: 'ofmq-list' },
+              rows.map(row => createElement(QuotaRow, { key: row.key, row }))),
           )
 
       const body = loading && status === null
         ? createElement('div', { className: 'ofmq-empty' }, t('读取中…', 'loading…'))
-        : createElement('div', null, channelList, modelList)
+        : createElement('div', null, channelList)
 
       // 余额预警：只有「剩余」和「总额」都在的账号才算比例。渠道包多数只回剩余
       // 不回总额，那时没有分母——宁可不提醒，也不拿假百分比吓人。
@@ -623,9 +690,7 @@ window.__ModuleLoader__.load({
       // 没有数据整段不出现，不占位置。柱状而不是折线——右侧栏宽度画折线看不出拐点。
       const daily = Array.isArray(status?.daily) ? status.daily : []
       const peak = daily.reduce((max, item) => Math.max(max, Number(item.requests) || 0), 0)
-      const trend = daily.length === 0 ? null : createElement('div', null,
-        createElement('div', { className: 'ofmq-section' },
-          t(`近 ${daily.length} 天调用量`, `calls, last ${daily.length} days`)),
+      const trend = daily.length === 0 ? null : createElement('div', { className: 'ofmq-block' },
         createElement('div', { className: 'ofmq-spark' },
           daily.map(item => createElement('div', {
             key: item.day,
@@ -670,9 +735,7 @@ window.__ModuleLoader__.load({
             }),
           }))
           .sort((a, b) => b.rows.length - a.rows.length)
-        return groups.length === 0 ? null : createElement('div', null,
-          createElement('div', { className: 'ofmq-section' },
-            t('同模型跨渠道对比', 'same model across channels')),
+        return groups.length === 0 ? null : createElement('div', { className: 'ofmq-block' },
           groups.slice(0, 6).map(group => createElement('div', { key: group.model, className: 'ofmq-row' },
             createElement('div', { className: 'ofmq-line1' },
               createElement('span', { className: 'ofmq-model' }, group.model),
@@ -695,8 +758,8 @@ window.__ModuleLoader__.load({
       })()
 
       const recent = Array.isArray(status?.switches) && status.switches.length > 0
-        ? createElement('div', null,
-            createElement('div', { className: 'ofmq-section' }, t('最近切换', 'recent switches')),
+        ? createElement('div', { className: 'ofmq-block' },
+            createElement('div', { className: 'ofmq-sub' }, t('最近切换', 'recent switches')),
             status.switches.slice(0, 5).map((item, index) =>
               createElement('div', { key: `${item.at}:${index}`, className: 'ofmq-kv' },
                 createElement('span', { className: 'ofmq-prov' }, `${item.from} → ${item.to}`),
@@ -706,8 +769,8 @@ window.__ModuleLoader__.load({
         : null
 
       const failures = Array.isArray(status?.failures) && status.failures.length > 0
-        ? createElement('div', null,
-            createElement('div', { className: 'ofmq-section' }, t('最近失败', 'recent failures')),
+        ? createElement('div', { className: 'ofmq-block' },
+            createElement('div', { className: 'ofmq-sub' }, t('最近失败', 'recent failures')),
             status.failures.slice(0, 5).map((item, index) =>
               createElement('div', { key: `${item.at}:${index}`, className: 'ofmq-kv' },
                 createElement('span', { className: 'ofmq-prov' }, `${item.provider}/${item.model}`),
@@ -734,17 +797,74 @@ window.__ModuleLoader__.load({
             : t('余额未读取', 'balances not read')),
       )
 
+      // ── 首屏三块指标 ─────────────────────────────────────────
+      // 面板一进来就该回答「还剩多少 / 铺了多少条 / 今天跑了多少」。原来这三个
+      // 问题散在两段说明、八张卡片和 47 行明细里，得自己加总才读得出来。
+      const kpiData = summarizeKpi(status)
+      const kpiTile = (label, value, unit, foot, tone) => createElement(
+        'div',
+        { className: `ofmq-kpi-tile${tone === '' ? '' : ` ofmq-kpi-${tone}`}` },
+        createElement('span', { className: 'ofmq-kpi-label' }, label),
+        createElement('div', { className: 'ofmq-kpi-value' },
+          createElement('span', null, value),
+          unit === '' ? null : createElement('small', null, unit)),
+        foot === '' ? null : createElement('span', { className: 'ofmq-kpi-foot' }, foot),
+      )
+      const kpi = status === null ? null : createElement('div', { className: 'ofmq-kpi' },
+        kpiTile(
+          t('可用余额', 'available'),
+          kpiData.canSum ? formatNumber(kpiData.total) : String(kpiData.channelCount),
+          kpiData.canSum ? kpiData.unit : t('个渠道', 'channels'),
+          kpiData.canSum
+            ? `${kpiData.usable}/${kpiData.channelCount} ${t('个渠道在用', 'channels in use')}`
+            : t('单位不一致，见下方各渠道', 'mixed units, see channels'),
+          kpiData.balanceStale ? 'stale' : '',
+        ),
+        kpiTile(
+          t('接口', 'endpoints'),
+          String(kpiData.endpoints),
+          t('条', 'rows'),
+          `${t('已知额度', 'with quota')} ${kpiData.known}`,
+          '',
+        ),
+        kpiTile(
+          t('今日调用', 'today'),
+          formatNumber(kpiData.todayRequests),
+          t('次', 'req'),
+          kpiData.failures > 0
+            ? t(`近期失败 ${kpiData.failures}`, `${kpiData.failures} failures`)
+            : `${t('冷却', 'cooling')} ${kpiData.blocked}`,
+          kpiData.failures > 0 ? 'warn' : '',
+        ),
+      )
+
+      // 折叠组：一层开关，标题右侧带一句计数。低频内容全收进来，首屏只留
+      // 「三块指标 + 渠道卡」——原来八块内容平铺，读的人要先读完说明才看见余额。
+      const fold = (open, onToggle, title, count, children) => createElement('div', { className: 'ofmq-fold' },
+        createElement('div', {
+          className: `ofmq-section ofmq-fold-head${open ? ' ofmq-fold-open' : ''}`,
+          onClick: onToggle,
+        },
+          createElement('span', { className: 'ofmq-fold-caret' }, open ? '▾' : '▸'),
+          createElement('span', null, title),
+          count === '' ? null : createElement('span', { className: 'ofmq-fold-count' }, count)),
+        open ? createElement('div', { className: 'ofmq-fold-body' }, children) : null,
+      )
+
       return createElement('div', { className: 'ofmq-root' },
         head,
+        kpi,
         fresh,
-        controls,
         notice !== '' ? createElement('div', { className: 'ofmq-kv' }, createElement('span', null, notice)) : null,
-        body,
         error !== '' && status !== null ? createElement('div', { className: 'ofmq-err' }, error) : null,
         warn,
-        trend,
-        recent,
-        failures,
+        body,
+        fold(showStrategy, () => setShowStrategy(value => !value),
+          t('兜底与自动切换', 'fallback & auto-switch'), '', controls),
+        fold(showUsage, () => setShowUsage(value => !value),
+          t('用量与趋势', 'usage & trend'), `${daily.length} ${t('天', 'days')}`, [trend, modelList]),
+        fold(showLanes, () => setShowLanes(value => !value),
+          t('多车道与切换', 'lanes & switches'), '', [compare, recent, failures]),
       )
     }
 
@@ -1650,7 +1770,7 @@ window.__ModuleLoader__.load({
       return exports
     })()
 
-    exports.__internal = { routeUrl }
+    exports.__internal = { routeUrl, summarizeKpi }
     return module.exports
   },
 })

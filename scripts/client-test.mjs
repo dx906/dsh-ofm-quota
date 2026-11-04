@@ -241,4 +241,62 @@ const findAll = (node, className, out = []) => {
   assert(iframe[0].props.loading === 'lazy', 'iframe 必须 lazy 加载，避免未打开时也拉整页 SPA')
 }
 
+// ── 首屏指标：什么时候才允许把余额加起来 ──────────────────────
+//
+// 面板顶上的「可用余额」必须能算准。上游多数渠道只回剩余、不回总额，单位还可能
+// 是 credits / 次数 / unknown；只要有一个渠道缺数值、或单位混杂，求和出来的
+// 数字就是编的。这条锁住那条边界，而不是只锁「有没有渲染出一个数字」。
+const { summarizeKpi } = entry.__internal ?? {}
+if (typeof summarizeKpi !== 'function') throw new Error('client 必须暴露 summarizeKpi 供测试')
+{
+  const two = summarizeKpi({
+    channels: [{ remaining: 100, unit: 'credits' }, { remaining: 50, unit: 'credits' }],
+    totals: { endpoints: 47, known: 12 },
+    daily: [{ day: '2026-11-02', requests: 8 }, { day: '2026-11-03', requests: 1068 }],
+    failures: [{ at: 1 }],
+  })
+  assert(two.canSum === true, '同单位且都有数值时必须允许求和')
+  assert(two.total === 150, `求和结果不符：${two.total}`)
+  assert(two.unit === 'credits', `单位不符：${two.unit}`)
+  assert(two.endpoints === 47 && two.known === 12, '接口与已知额度计数必须原样透出')
+  assert(two.todayRequests === 1068, `今日调用应取 daily 末条，实际 ${two.todayRequests}`)
+  assert(two.failures === 1, '失败数必须透出给脚注')
+
+  const missing = summarizeKpi({
+    channels: [{ remaining: 100, unit: 'credits' }, { remaining: null, unit: 'credits' }],
+  })
+  assert(missing.canSum === false, '有渠道缺数值时不得求和（那是编数字）')
+  assert(missing.channelCount === 2, '算不准时退回渠道数')
+
+  const mixed = summarizeKpi({
+    channels: [{ remaining: 100, unit: 'credits' }, { remaining: 50, unit: 'calls' }],
+  })
+  assert(mixed.canSum === false, '单位混杂时不得求和')
+
+  const unknownUnit = summarizeKpi({ channels: [{ remaining: 7, unit: 'unknown' }] })
+  assert(unknownUnit.canSum === true && unknownUnit.unit === '',
+    'unknown 单位不算冲突，但不显示单位')
+
+  const stale = summarizeKpi({
+    channels: [{ remaining: 1, unit: 'credits', refreshedAt: Date.now() - 6 * 60 * 1000 }],
+  })
+  assert(stale.balanceStale === true, '超过 5 分钟未读的余额必须标陈旧')
+  const fresh = summarizeKpi({
+    channels: [{ remaining: 1, unit: 'credits', refreshedAt: Date.now() - 60 * 1000 }],
+  })
+  assert(fresh.balanceStale === false, '1 分钟前读到的余额不算陈旧')
+}
+
+// ── 首屏结构：数据未到时不画 0，低频内容必须收进折叠组 ─────────
+{
+  const quotaEl = creditsPanel({}).props.children[0].props.children
+  const tree = quotaEl.type({ visible: true })
+  assert(findAll(tree, 'ofmq-kpi').length === 0, '数据未到不得先画 0 余额')
+  assert(findAll(tree, 'ofmq-fold').length === 3,
+    `低频内容应恰好收成 3 个折叠组，实际 ${findAll(tree, 'ofmq-fold').length}`)
+  const folds = findAll(tree, 'ofmq-fold').map(node => textOf(node).slice(0, 12))
+  assert(folds.some(text => text.includes('兜底')) || folds.some(text => text.includes('fallback')),
+    `必须有「兜底与自动切换」折叠组，实际 ${JSON.stringify(folds)}`)
+}
+
 console.log('client-test PASS')

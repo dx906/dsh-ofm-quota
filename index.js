@@ -892,12 +892,17 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
     const imported = importTokenLedger(home)
 
     let added = 0
+    let removed = 0
     let total = 0
+    // 本次 catalog 里真实存在的接口键，用于把「上游已经删掉」的条目清出索引。
+    const live = new Set()
     if (catalog !== null) {
       const endpoints = endpointsFromCatalog(catalog)
       total = endpoints.length
       for (const item of endpoints) {
-        const before = endpointIndex.has(endpointKey(item.provider, item.model))
+        const key = endpointKey(item.provider, item.model)
+        live.add(key)
+        const before = endpointIndex.has(key)
         upsertEndpoint(item.provider, item.model, {
           lane: item.lane,
           displayName: item.name !== undefined && item.name !== '' ? item.name : item.model,
@@ -905,6 +910,20 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
           source: 'our-free-model',
         })
         if (!before) added += 1
+      }
+      // 清单回答的是「现在有哪些接口」，不是历史累计。只做 upsert 的话，
+      // Our Free Model 升级后删掉的接口会一直留在面板上（内存索引活到进程
+      // 重启，而 ensureCatalog 早先又只在索引为空时同步一次，等于永不清洗）。
+      // 只删 source === 'our-free-model' 的条目：别的来源不在 catalog 里，
+      // 不能被这条规则误伤。
+      for (const [key, entry] of endpointIndex) {
+        if (entry.source === 'our-free-model' && !live.has(key)) {
+          endpointIndex.delete(key)
+          removed += 1
+        }
+      }
+      if (removed > 0) {
+        logger.info?.(`[ofm-quota] catalog pruned ${removed} endpoint(s) no longer listed`)
       }
     }
 
@@ -953,6 +972,7 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
       ...(catalog === null ? { reason: 'our-free-model/catalog.json 不存在（Our Free Model 未启动过）' } : {}),
       total,
       added,
+      removed,
       channelAccounts,
       ledger: imported,
     }
@@ -2187,10 +2207,18 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
    */
   let catalogKickAt = 0
   let catalogKicking = null
+  /**
+   * 清单自愈。**不是「只在索引为空时同步一次」**——原来写的正是
+   * `if (endpointIndex.size > 0) return`，于是进程一起来索引就非空，之后再也
+   * 不看 catalog 一眼：Our Free Model 升级删掉的接口会一直挂在面板上，新加的
+   * 接口也永远不出现。改成 TTL 过期即重同步（差集删除在 syncCatalog 里做）。
+   */
+  const CATALOG_TTL_MS = 10 * 60 * 1000
   function ensureCatalog() {
-    if (endpointIndex.size > 0) return
-    if (catalogKicking !== null) return
     const now = Date.now()
+    if (catalogKicking !== null) return
+    const syncedAt = Number(ledger.get()?.catalogSyncedAt) || 0
+    if (endpointIndex.size > 0 && now - syncedAt < CATALOG_TTL_MS) return
     if (now - catalogKickAt < 60_000) return
     catalogKickAt = now
     catalogKicking = Promise.resolve()
