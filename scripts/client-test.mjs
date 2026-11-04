@@ -324,4 +324,33 @@ if (typeof summarizeKpi !== 'function') throw new Error('client 必须暴露 sum
   }
 }
 
+// ── 第 2 步：答案位独立成行、满格条退场、折叠头能键盘操作 ──────
+{
+  // 渠道卡不再画那条恒 100% 宽的绿条：上游只给剩余不给总额，铺满全宽在视觉上
+  // 就是「满额」，与「没有分母」直接冲突。
+  const at = source.indexOf('function ChannelCard({ card })')
+  const end = source.indexOf('function QuotaRow', at)
+  assert(at >= 0 && end > at, '找不到 ChannelCard 的函数体')
+  const body = source.slice(at, end)
+  assert(!body.includes("'ofmq-bar'"),
+    '渠道卡不得再画进度条：总额未知，任何宽度都是编的')
+  assert(body.includes("'ofmq-amount'"),
+    '渠道卡必须把余额放进独立的答案位 ofmq-amount')
+
+  // 折叠头必须是 button：div+onClick 键盘到不了，读屏也不知道开合状态
+  const foldAt = source.indexOf('const fold = (open, onToggle, title, count, children)')
+  assert(foldAt >= 0, '找不到折叠组的 fold()')
+  const foldBody = source.slice(foldAt, foldAt + 420)
+  assert(foldBody.includes("createElement('button'"), '折叠头必须是 button')
+  assert(foldBody.includes("type: 'button'"), '折叠头 button 必须声明 type=button')
+  assert(foldBody.includes("'aria-expanded'"), '折叠头必须带 aria-expanded')
+
+  const tree = creditsPanel({}).props.children[0].props.children.type({ visible: true })
+  const heads = findAll(tree, 'ofmq-section ofmq-fold-head')
+  assert(heads.length === 3, `空数据下也该渲染 3 个折叠头，实际 ${heads.length}`)
+  assert(heads.every(head => head.type === 'button'), '折叠头渲染出来必须是 button 元素')
+  assert(heads.every(head => head.props['aria-expanded'] === 'false'),
+    '默认收起时 aria-expanded 必须是 false')
+}
+
 console.log('client-test PASS')

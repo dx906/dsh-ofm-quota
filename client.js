@@ -85,6 +85,14 @@ window.__ModuleLoader__.load({
 .ofmq-lane { font-size:10px; padding:0 5px; border-radius:4px; opacity:.75;
   border:1px solid var(--dsw-alias-border-l1,rgba(255,255,255,.12)); }
 .ofmq-line2 { display:flex; align-items:center; gap:6px; font-size:11px; opacity:.75; }
+/* 卡片的答案位：剩余多少。它是这张卡上最重要的字，所以给独立一行、17px/600，
+   而不是继续塞在 line2 里当 11px + opacity .75 的注脚——之前「剩余 12.4k」
+   和「12 个模型」同字号同灰度，读的人得先分辨哪个是结论。 */
+.ofmq-amount { display:flex; align-items:baseline; gap:4px; line-height:24px;
+  font-size:var(--ofmq-fs-amount,17px); font-weight:600; font-variant-numeric:tabular-nums; }
+.ofmq-amount small { font-size:var(--ofmq-fs-meta,11px); font-weight:500; opacity:.68; }
+.ofmq-amount small.zero { color:var(--dsw-alias-state-error-primary,#e05252); opacity:1; }
+.ofmq-amount-na { font-size:var(--ofmq-fs-meta,11px); font-weight:500; opacity:.55; }
 .ofmq-prov { font-family:var(--dsw-font-mono,ui-monospace); font-size:10.5px; }
 .ofmq-bar { flex:1; height:4px; border-radius:999px; overflow:hidden;
   background:color-mix(in srgb, currentColor 12%, transparent); }
@@ -212,9 +220,14 @@ window.__ModuleLoader__.load({
 
 /* ── 折叠组：低频内容收进来，首屏只留指标和渠道卡 ───────────── */
 .ofmq-fold { display:flex; flex-direction:column; min-width:0; }
-.ofmq-fold-head { cursor:pointer; user-select:none; display:flex; align-items:center;
-  gap:6px; }
+/* 折叠头是 <button>：键盘能 Tab 到、Enter/Space 能开合，aria-expanded 让读屏
+   知道现在开着还是关着。它对外仍是一行小节标题，所以按钮外观全部抹掉。 */
+.ofmq-fold-head { appearance:none; -webkit-appearance:none; width:100%; text-align:left;
+  font:inherit; color:inherit; background:none; border:0;
+  cursor:pointer; user-select:none; display:flex; align-items:center; gap:6px; }
 .ofmq-fold-head:hover { opacity:.82; }
+.ofmq-fold-head:focus-visible { outline:2px solid var(--dsw-alias-brand-primary,#4f6ef7);
+  outline-offset:1px; border-radius:var(--dsw-radius-xs,4px); }
 .ofmq-fold-caret { width:10px; font-size:10px; opacity:.7; }
 .ofmq-fold-count { margin-left:auto; font-weight:400; opacity:.6;
   font-variant-numeric:tabular-nums; }
@@ -427,26 +440,31 @@ window.__ModuleLoader__.load({
             ? createElement('span', { className: 'ofmq-lane', style: { opacity: 0.55 } }, t('已停用', 'disabled'))
             : null,
         ),
-        createElement('div', { className: 'ofmq-line2' },
+        // 答案位：还剩多少。三种状态都占这一行（数值 / 整行提示），卡片高度
+        // 才不随数据状态跳。官方路由没有免费额度，所以不画数字只画一句说明。
+        createElement('div', { className: 'ofmq-amount' },
           official
-            ? createElement('span', null, t('不参与额度检测', 'not quota-tracked'))
+            ? createElement('span', { className: 'ofmq-amount-na' }, t('不参与额度检测', 'not quota-tracked'))
             : known
-              ? createElement('span', null,
-                  `${t('剩余', 'left')} ${formatNumber(card.remaining)} ${unitLabel(card.unit)}`)
-              : createElement('span', { className: 'ofmq-err' },
-                  card.refreshedAt === 0
-                    ? t('余额未读取 · 点「刷新余额」', 'not read yet · press Balances')
-                    : t('取不到（最近一次读取失败）', 'unavailable (last read failed)')),
+              ? [
+                  createElement('span', null, formatNumber(card.remaining)),
+                  createElement('small', { className: card.remaining > 0 ? '' : 'zero' },
+                    card.remaining > 0
+                      ? unitLabel(card.unit)
+                      : `${unitLabel(card.unit)} · ${t('已用尽', 'exhausted')}`),
+                ]
+              : createElement('span', { className: 'ofmq-amount-na' }, t('取不到', 'unavailable')),
+        ),
+        createElement('div', { className: 'ofmq-line2' },
+          // 「为什么是取不到」保留一行原因，否则卡上只剩一个「—」等于没说。
+          official || known
+            ? null
+            : createElement('span', { className: 'ofmq-err' },
+                card.refreshedAt === 0
+                  ? t('余额未读取 · 点「刷新余额」', 'not read yet · press Balances')
+                  : t('取不到（最近一次读取失败）', 'unavailable (last read failed)')),
           createElement('span', null, `${card.models} ${t('个模型', 'models')}`),
         ),
-        known
-          ? createElement('div', { className: 'ofmq-bar' },
-              createElement('div', {
-                className: `ofmq-bar-fill ${card.remaining > 0 ? '' : 'gone'}`,
-                // 只表达「有/无额度」两态，不伪造比例（总额未知）。
-                style: { width: card.remaining > 0 ? '100%' : '0%' },
-              }))
-          : null,
         createElement('div', { className: 'ofmq-kv' },
           createElement('span', null,
             card.refreshedAt ? `${t('刷新于', 'read')} ${relativeTime(card.refreshedAt)}` : ''),
@@ -862,8 +880,12 @@ window.__ModuleLoader__.load({
       // 折叠组：一层开关，标题右侧带一句计数。低频内容全收进来，首屏只留
       // 「三块指标 + 渠道卡」——原来八块内容平铺，读的人要先读完说明才看见余额。
       const fold = (open, onToggle, title, count, children) => createElement('div', { className: 'ofmq-fold' },
-        createElement('div', {
+        // 用 <button> 而不是 div+onClick：Tab 能得到焦点、Enter/Space 能开合，
+        // aria-expanded 把开合状态说给读屏。div 版这三样一个都没有。
+        createElement('button', {
+          type: 'button',
           className: `ofmq-section ofmq-fold-head${open ? ' ofmq-fold-open' : ''}`,
+          'aria-expanded': open ? 'true' : 'false',
           onClick: onToggle,
         },
           createElement('span', { className: 'ofmq-fold-caret' }, open ? '▾' : '▸'),
