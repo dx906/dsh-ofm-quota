@@ -14,12 +14,28 @@ const source = fs.readFileSync(path.join(here, '..', 'client.js'), 'utf8')
 const registered = { tabs: [], slots: [] }
 let entry = null
 
+// 记录树而不是丢弃：`createElement: () => null` 会让「渲染会不会崩」变成不可测——
+// 宿主在数据未到时的第一帧、以及三段切换，此前没有任何断言覆盖。
+// paneOverride 只作用于被渲染组件的第一个 state（即统一 tab 的当前段），
+// 子组件自己的 state 一律保持初值，避免把 Dashboard 的 data 覆盖成字符串。
+let paneOverride = null
+let paneOverrideUsed = false
 const reactStub = {
-  createElement: () => null,
+  createElement: (type, props, ...children) => ({
+    type,
+    props: { ...(props ?? {}), children: children.length > 1 ? children : children[0] },
+  }),
   useEffect: () => {},
+  useCallback: fn => fn,
   useMemo: fn => fn(),
   useRef: () => ({ current: true }),
-  useState: value => [value, () => {}],
+  useState: (value) => {
+    if (paneOverride !== null && !paneOverrideUsed) {
+      paneOverrideUsed = true
+      return [paneOverride, () => {}]
+    }
+    return [value, () => {}]
+  },
 }
 
 globalThis.window = {
@@ -147,6 +163,68 @@ if (typeof routeUrl !== 'function') throw new Error('client 必须暴露 routeUr
   } finally {
     document.baseURI = savedBase
   }
+}
+
+// ── 三段渲染：融合后的正文必须真的画得出来 ────────────────────
+//
+// 0.2.0 把两个插件的入口并进一个页签，正文变成「分段导航 + 三选一面板」。
+// 这条锁住三件在浏览器里才会暴露的事：分段标签齐全、默认段是接口额度、
+// 另两段（Dashboard / 8788 的 iframe）在数据未到的第一帧不抛错。
+// 此前 client.js 的 createElement 桩直接返回 null，整棵树没人看过。
+const textOf = (node) => {
+  if (node === null || node === undefined || typeof node === 'boolean') return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  return textOf(node.props?.children)
+}
+const find = (node, className) => {
+  if (!node || typeof node !== 'object') return null
+  if (node.props?.className === className) return node
+  const kids = node.props?.children
+  for (const kid of Array.isArray(kids) ? kids : [kids]) {
+    const hit = find(kid, className)
+    if (hit !== null) return hit
+  }
+  return null
+}
+const shell = body({ useTabInfo: () => ({ tab: { visible: true } }), sessionId: 's1' })
+assert(typeof shell.type === 'function', '正文必须渲染出统一分段组件')
+const unifiedShell = shell.type
+const renderPane = (pane) => {
+  paneOverride = pane
+  paneOverrideUsed = false
+  const tree = unifiedShell({ visible: true })
+  paneOverride = null
+  return tree
+}
+
+{
+
+  const quotaTree = renderPane('quota')
+  const segText = textOf(find(quotaTree, 'ofmq-seg'))
+  for (const label of ['接口额度', '积分', '8788']) {
+    assert(segText.includes(label), `分段导航缺少「${label}」，实际：${segText}`)
+  }
+  const quotaPane = find(quotaTree, 'ofmq-pane')
+  assert(quotaPane !== null, '统一 tab 必须画出内容容器')
+  assert(quotaPane.props.children?.type?.name === 'QuotaPanel',
+    `默认段必须是接口额度面板，实际 ${quotaPane.props.children?.type?.name}`)
+
+  const creditsTree = renderPane('credits')
+  const dashNode = find(creditsTree, 'ofmq-pane').props.children
+  assert(typeof dashNode.type === 'function', '积分段必须渲染出 Dashboard')
+  const dashTree = dashNode.type({})
+  assert(find(dashTree, 'crh-root') !== null, 'Dashboard 首帧必须画出根节点（数据未到也不能崩）')
+  assert(find(dashTree, 'crh-root').props.ref !== undefined, 'Dashboard 根节点必须带 ref 以供高度兜底')
+
+  const wbTree = renderPane('wb')
+  const frameNode = find(wbTree, 'ofmq-pane').props.children
+  assert(frameNode.type?.name === 'WbFrame', `8788 段必须是 WbFrame，实际 ${frameNode.type?.name}`)
+  const frameTree = frameNode.type({})
+  const iframe = find(frameTree, 'crh-wbframe-el')
+  assert(iframe !== null, '8788 段必须画出 iframe')
+  assert(iframe.props.src === 'http://127.0.0.1:8788', `iframe 默认地址应为 8788，实际 ${iframe.props.src}`)
+  assert(iframe.props.loading === 'lazy', 'iframe 必须 lazy 加载，避免未打开时也拉整页 SPA')
 }
 
 console.log('client-test PASS')
