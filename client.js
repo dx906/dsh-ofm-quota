@@ -765,7 +765,6 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { useCallback, useEffect, useMemo, useRef, useState } = React
 
-    const PANEL_ID = 'credits-hub'
     const POLL_MS = 30000
     const ROUTE = 'api/credits-hub'
 
@@ -942,26 +941,6 @@ window.__ModuleLoader__.load({
 
     /* ── 小组件 ───────────────────────────────────────────── */
 
-    function Icon(props) {
-      const size = (props && props.size) || 16
-      return h(
-        'svg',
-        {
-          width: size,
-          height: size,
-          viewBox: '0 0 24 24',
-          fill: 'none',
-          stroke: 'currentColor',
-          strokeWidth: 1.5,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-          'aria-hidden': 'true',
-        },
-        h('path', { d: 'M3 8.5A2.5 2.5 0 0 1 5.5 6h13A2.5 2.5 0 0 1 21 8.5v7A2.5 2.5 0 0 1 18.5 18h-13A2.5 2.5 0 0 1 3 15.5z' }),
-        h('path', { d: 'M3 10.5h18' }),
-        h('circle', { cx: 17.2, cy: 14.2, r: 1.15 }),
-      )
-    }
 
     function Chips(props) {
       const [open, setOpen] = useState(false)
@@ -1456,50 +1435,13 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /* ── 注册 ─────────────────────────────────────────────── */
-
-    // Cordis 的 effect 会把回调返回值当 disposer：若拿到 thenable 就一直等它，
-    // fiber 会停在 LOADING，整个 web boot 直接抛错（2026-10-29 真实崩溃原因）。
-    // 所以这里只允许返回函数，Promise 一律丢弃。
-    function toDisposer(value) {
-      if (typeof value === 'function') return value
-      if (value !== null && typeof value === 'object' && typeof value.dispose === 'function') {
-        return () => value.dispose()
-      }
-      return undefined
-    }
-
-    function safeRegister(ctx, slots, props, component, label) {
-      ctx.effect(() => {
-        const disposers = []
-        const keep = (value) => {
-          const dispose = toDisposer(value)
-          if (dispose !== undefined) disposers.push(dispose)
-        }
-        try {
-          keep(slots.register(props, component))
-        } catch (error) {
-          // 席位还没定义（侧栏懒挂载）时 register 会拒绝；退到 inject 等席位可用，
-          // 但绝不把 inject 的返回值交回 effect。
-          try {
-            const pending = slots.inject(props.name, () => keep(slots.register(props, component)))
-            const dispose = toDisposer(pending)
-            if (dispose !== undefined) disposers.push(dispose)
-          } catch (nested) {
-            console.warn('[dsh-credits-hub] 注册失败：' + props.name, nested)
-          }
-        }
-        return () => {
-          for (const dispose of disposers.splice(0)) {
-            try {
-              dispose()
-            } catch (error) {
-              console.warn('[dsh-credits-hub] 卸载失败', error)
-            }
-          }
-        }
-      }, label)
-    }
+    // 样式注入用 ctx.effect：Cordis 会把回调返回值当 disposer，若拿到 thenable 就一直
+    // 等它，fiber 停在 LOADING、整个 web boot 直接抛错（2026-10-29 的真实崩溃原因）。
+    // 所以下面那个 effect 只返回函数，别的什么都不返回。
+    //
+    // 0.2.0 之前这里还有 toDisposer / safeRegister 两个函数，用来给 slots 注册席位并
+    // 把注册返回值安全地收进 disposer。融合后本半身不再注册任何席位（入口已并到右侧栏
+    // 页签），这两个函数连同 Icon 图标一起删掉了——不是漏了，是不需要了。
 
     const DEFAULT_WB_BASE = 'http://127.0.0.1:8788'
 
@@ -1547,14 +1489,12 @@ window.__ModuleLoader__.load({
     exports.Dashboard = Dashboard
     exports.WbFrame = WbFrame
 
-    // 关键：不要在插件顶层声明 inject: ['slots']。
+    // 本半身不需要任何服务（不再注册席位，只把组件交给上半身），所以 inject 保持空数组。
     //
-    // Web boot 的激活校验（见 index-*.js 的 IZ 函数）会在 entries 启动后立刻检查每个
-    // entry 的 fiber 状态。若把 slots 写进 inject，而 slots 服务在 entry 启动之后才
-    // provide，fiber 会先 PENDING、再进 LOADING 重载一次——校验恰好落在这个窗口里，
-    // 就会报 `dsh-credits-hub: loading` 并让整个界面起不来。
-    //
-    // 所以父 fiber 不声明依赖（立刻 ACTIVE），另开一个子作用域去等 slots。
+    // 历史教训也指向同一个结论：绝不要在这里声明 inject: ['slots']。Web boot 的激活校验
+    // （见 index-*.js 的 IZ 函数）会在 entries 启动后立刻检查每个 entry 的 fiber 状态；
+    // slots 是 entry 启动之后才 provide 的，写进 inject 会让 fiber 先 PENDING 再 LOADING，
+    // 校验恰好落在这个窗口里就报 `dsh-credits-hub: loading`，整个界面起不来。
     exports.inject = []
 
     exports.apply = function apply(ctx) {
@@ -1572,34 +1512,12 @@ window.__ModuleLoader__.load({
           }
         }, MODE_CSS)
 
-        ctx.inject(['slots'], (scoped) => {
-          try {
-            const slots = scoped.get('slots', false)
-            if (slots === undefined || slots === null) return () => {}
-
-            safeRegister(
-              scoped,
-              slots,
-              { name: 'main', key: PANEL_ID },
-              () => h(Dashboard),
-              'dsh-credits-hub: main panel',
-            )
-
-            // 侧栏图标：`sidebar.panellist` 是 list 席位，注册元数据带 id/order/label，
-            // 按钮由侧栏自己画；组件拿到 ownerProps { size, active }。点击后侧栏把
-            // `main` 面板切到同名 id，所以 id 必须与上面 main 的 key 一致。
-            safeRegister(
-              scoped,
-              slots,
-              { name: 'sidebar.panellist', id: PANEL_ID, order: 15, label: () => t('积分', 'Credits') },
-              (owner) => h(Icon, { size: (owner && owner.size) || 16, active: !!(owner && owner.active) }),
-              'dsh-credits-hub: sidebar entry',
-            )
-          } catch (error) {
-            console.error('[dsh-credits-hub] 席位注册失败', error)
-          }
-          return () => {}
-        })
+        // 0.2.0：不再注册任何 slot 席位。
+        //
+        // 原来这里往主区注册 `main` 面板、往侧栏注册 `sidebar.panellist` 图标，于是
+        // 「积分」有了两个入口。融合后入口统一到右侧栏那一个页签，Dashboard 由上半身
+        // 的 UnifiedTabBody 直接渲染（见 exports.Dashboard），本半身只留样式注入。
+        // 左侧栏因此不再出现积分图标——这是刻意的，不是漏注册。
       } catch (error) {
         // 兜底：插件自身出问题也不能把整个 web boot 拖崩。
         console.error('[dsh-credits-hub] 插件初始化失败', error)

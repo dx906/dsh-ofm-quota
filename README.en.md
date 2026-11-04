@@ -6,7 +6,7 @@
 
 Adds **endpoint quota management** to [Our Free Model](https://github.com/Ebony-Vinyl/dsh-our-free-model) on [DSH (DeepSeek Harness)](https://github.com/deepseek-ai): it reports, in real time, which endpoint each conversation actually lands on and how many tokens it spends, and when an endpoint runs dry it switches to **another endpoint serving the same model**. A card in the right sidebar lays out how much is left.
 
-> **As of 0.2.0 this absorbs all of dsh-credits-hub.** What used to live on a separate left-sidebar **Credits** page — 8788 panel account balances, OFM channel accounts, configured provider keys, one-click daily credit claim — now sits in the same right-sidebar tab, as three segments alongside endpoint quotas. One plugin instead of two.
+> **As of 0.2.0 this absorbs all of dsh-credits-hub.** What used to live on a separate left-sidebar **Credits** page — 8788 panel account balances, OFM channel accounts, configured provider keys, one-click daily credit claim — now sits in the same right-sidebar tab, as three segments alongside endpoint quotas. One plugin instead of two. **The old left-sidebar Credits entry is no longer registered**: the icon disappearing after the upgrade is expected behaviour, not a broken install.
 
 > **The official route is not a fallback by default.** DSH's built-in `deepseek-account` (the official DeepSeek account) is **billed per token** and is a different system from Our Free Model's free lanes. This plugin will **not** silently switch over to it — when you run out, it reports the failure honestly. Enabling the fallback is an explicit opt-in via `officialFallback`. In the panel, official routes are always labelled "official · billed" and sorted to the bottom, never mixed in with the free lanes.
 

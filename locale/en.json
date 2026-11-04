@@ -1,4 +1,4 @@
 {
   "displayName": "Endpoint quotas",
-  "description": "Tracks credit/token spend per endpoint; when an endpoint runs out it switches to another endpoint of the same model, and falls back to the official DeepSeek model when none is left."
+  "description": "Tracks credit/token spend per endpoint; when an endpoint runs out it switches to another endpoint of the same model, and falls back to the official DeepSeek model when none is left. It also absorbs dsh-credits-hub: the same tab shows 8788 panel accounts, channel accounts, stored keys, daily check-in and a 14-day trend."
 }
