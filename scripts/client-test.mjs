@@ -491,4 +491,26 @@ if (typeof summarizeKpi !== 'function') throw new Error('client 必须暴露 sum
     '过期必须说成人话（凭证已过期 / 需重新登录），不能只给内部字段')
 }
 
+// ── 渠道可用性：凭证全过期的渠道不许装成可用渠道 ──────────────
+{
+  assert(source.includes('const liveCards = channelCards.filter(card => card.enabled !== false)'),
+    '渠道卡要先分出「可用」的一摞，判据用后端算好的 enabled')
+  assert(source.includes('const deadCards = channelCards.filter(card => card.enabled === false)'),
+    '凭证全过期的渠道必须单独分出来；codearts 三个账号早就过期了，不能混在主清单里')
+  assert(source.includes('liveCards.map(card => createElement(ChannelCard'),
+    '主渠道清单只渲染可用渠道')
+  assert(source.includes("t('已失效渠道', 'retired channels')"),
+    '失效渠道要有一个明确的折叠组，而不是静默消失——用户得能看见它为什么没了')
+  assert(source.includes('const [showDead, setShowDead] = useState(false)'),
+    '失效渠道默认收起：过期的东西不该占首屏，但不能不给入口')
+  assert(source.includes("${liveCards.length} ${t('个渠道', 'channels')}"),
+    '总额度卡报的渠道数必须是可用渠道数')
+  assert(source.includes('deadCards.map(card => createElement(ChannelCard'),
+    '失效渠道必须真的渲染出来；只留一个标题、卡片不画，等于静默删掉')
+  assert(source.includes('fold(showDead,'),
+    '失效渠道要挂在折叠组上才有入口，否则收起来就再也打不开了')
+  assert(source.includes('个凭证已过期'),
+    '总额度卡要另注还有几个渠道的凭证过期了，不能只报一个偏小的数')
+}
+
 console.log('client-test PASS')

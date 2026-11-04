@@ -599,6 +599,9 @@ window.__ModuleLoader__.load({
       const [showLanes, setShowLanes] = useState(false)
       // 「来源没声明、只在本机留下调用痕迹」的接口单独收着，默认不展开。
       const [showTraces, setShowTraces] = useState(false)
+      // 凭证全过期的渠道也收起来：它不该占着主视图装成可用渠道，但也不能从
+      // 页面上消失——用户得能看见「它为什么没了」。
+      const [showDead, setShowDead] = useState(false)
 
       const rows = useMemo(() => {
         const all = Array.isArray(status?.endpoints) ? status.endpoints : []
@@ -698,6 +701,15 @@ window.__ModuleLoader__.load({
       // 来源分开写而不是只给一个总数字——WB Proxy 与 Our Free Model 是两套完全
       // 不同的账户体系，混成一个数以后就分不清该去哪边领了。
       const channelCards = Array.isArray(status?.channels) ? status.channels : []
+      /**
+       * 渠道卡分两摞：账号里还有没过期的凭证 → 可用；全部过期 → 失效。
+       * 判据是后端算好的 `enabled`（`liveAccounts > 0`），前端不重复推导，
+       * 否则两处判断一漂移就会互相矛盾。失效的不是删掉——codearts 三个账号
+       * 2026-10-27 就过期了，页面上得留着它、写明原因，用户才知道该去重新登录
+       * 而不是以为插件坏了。
+       */
+      const liveCards = channelCards.filter(card => card.enabled !== false)
+      const deadCards = channelCards.filter(card => card.enabled === false)
       const kpiData = summarizeKpi(status)
       const asNum = value => (typeof value === 'number' ? value : null)
       const totalRemain = asNum(credits.totals?.remain)
@@ -740,7 +752,8 @@ window.__ModuleLoader__.load({
           ...totalSources.map((text, index) => createElement('span', { key: text },
             index === 0 ? text : ` · ${text}`))),
         createElement('div', { className: 'ofmq-total-meta' },
-          `${channelCards.length} ${t('个渠道', 'channels')}`
+          `${liveCards.length} ${t('个渠道', 'channels')}`
+          + (deadCards.length > 0 ? ` ${t(`（另有 ${deadCards.length} 个凭证已过期）`, ` (+${deadCards.length} expired)`)}` : '')
           // 这里报的是「来源声明了几条」，不是「索引里躺着几条」。后者含历史
           // 调用痕迹，把它当接口数报出去，等于把已经消失的接口算成现役。
           + ` · ${kpiData.declared} ${t('条接口', 'declared')}`
@@ -763,12 +776,15 @@ window.__ModuleLoader__.load({
       // 主视图：已登录渠道的账号余额。余额属于渠道/账号，不属于模型。
       const channelList = loading && status === null
         ? createElement('div', { className: 'ofmq-empty' }, t('读取中…', 'loading…'))
-        : channelCards.length === 0
+        : liveCards.length === 0
           ? createElement('div', { className: 'ofmq-empty' },
-              t('本机还没有已登录的渠道账号。在 Our Free Model 的设置页登录后，点右上角「刷新」。',
-                'No signed-in channel accounts yet. Sign in from Our Free Model, then press Refresh.'))
+              channelCards.length === 0
+                ? t('本机还没有已登录的渠道账号。在 Our Free Model 的设置页登录后，点右上角「刷新」。',
+                    'No signed-in channel accounts yet. Sign in from Our Free Model, then press Refresh.')
+                : t(`没有可用渠道：${deadCards.length} 个渠道的登录凭证都已过期，见下方「已失效渠道」。`,
+                    `No usable channel — all ${deadCards.length} had their credentials expire (see retired channels below).`))
           : createElement('div', { className: 'ofmq-list' },
-              channelCards.map(card => createElement(ChannelCard, { key: card.provider, card })))
+              liveCards.map(card => createElement(ChannelCard, { key: card.provider, card })))
 
       // 次级视图：模型级用量。外层「用量与趋势」折叠已经负责开关，这里不再套
       // 第二层折叠——两层开关只会让人多点一次。47 行靠自己滚动，不把整页顶长。
@@ -818,8 +834,12 @@ window.__ModuleLoader__.load({
                 gain: credits.gains[account.uid],
               }))))
       const ofmGroup = group('Our Free Model',
-        channelCards.length === 0 ? '' : `${channelCards.length} ${t('个渠道', 'channels')}`,
+        liveCards.length === 0 ? '' : `${liveCards.length} ${t('个渠道', 'channels')}`,
         channelList)
+      // 失效渠道：凭证全过期。默认收起，但必须留在页面上——静默删掉等于替用户
+      // 假装这台机器从没登录过 codearts，那比显示一行过期更难查。
+      const deadList = deadCards.length === 0 ? null : createElement('div', { className: 'ofmq-list' },
+        deadCards.map(card => createElement(ChannelCard, { key: card.provider, card })))
       const providerGroup = group(t('已填入的提供商 API 密钥', 'provider API keys'),
         `${credits.llmItems.length + credits.providerItems.length} ${t('项', 'items')}`,
         createElement(Providers, { dsh: credits.llmItems, subs: credits.providerItems }))
@@ -1013,6 +1033,10 @@ window.__ModuleLoader__.load({
         warn,
         wbGroup,
         ofmGroup,
+        // 失效渠道紧跟在 OFM 渠道组下面：它属于同一件事的另一半（登录过、
+        // 但凭证过期了），放到页面尾部会让人以为是别的东西。
+        deadList === null ? null : fold(showDead, () => setShowDead(value => !value),
+          t('已失效渠道', 'retired channels'), `${deadCards.length} ${t('个', 'items')}`, [deadList]),
         providerGroup,
         fold(showUsage, () => setShowUsage(value => !value),
           t('用量与趋势', 'usage & trend'), `${daily.length} ${t('天', 'days')}`, [trend, modelList]),
