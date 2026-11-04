@@ -1,9 +1,9 @@
 {
   "name": "dsh-ofm-quota",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
-  "description": "DSH 配额与积分插件（dsh-ofm-quota × dsh-credits-hub 融合版）：统计每次对话落在哪个接口、耗多少 token/积分，额度耗尽时自动切换到同名模型的其他接口；右侧栏一个页签内分三段展示接口额度、积分余额（含一键领取每日积分与 8788 用量看板）。官方路由（deepseek-account）按量计费，默认**不**参与自动兜底（可显式开启），面板会把它单独标为「官方 · 计费」。",
+  "description": "DSH 配额与积分插件（dsh-ofm-quota × dsh-credits-hub 融合版）：统计每次对话落在哪个接口、耗多少 token/积分，额度耗尽时自动切换到同名模型的其他接口；左侧栏一个「额度与积分」面板（额度在上、积分在下）加一个 8788 看板图标，模型选择器旁再挂一枚当前接口余额胶囊。官方路由（deepseek-account）按量计费，默认**不**参与自动兜底（可显式开启），面板会把它单独标为「官方 · 计费」。",
   "main": "./index.js",
   "exports": {
     ".": "./index.js",

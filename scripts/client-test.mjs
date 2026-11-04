@@ -103,31 +103,52 @@ const assert = (condition, message) => {
   if (!condition) throw new Error(message)
 }
 
-assert(registered.tabs.length === 1, `应注册且仅注册一个 tab 类型，实际 ${registered.tabs.length}`)
-const tab = registered.tabs[0]
-assert(tab.id === 'dsh-ofm-quota', `tab id 应为包名，实际 ${tab.id}`)
-assert(tab.kind === 'dsh-ofm-quota:panel', `tab kind 应为 ${tab.kind}`)
-assert(Array.isArray(tab.guide) && tab.guide.length === 1, 'guide 条目必填（缺了宿主会静默降级）')
-assert(typeof tab.guide[0].id === 'string' && tab.guide[0].id !== '', 'guide 条目必须有 id')
-assert(typeof tab.title === 'function', 'title 应为函数以跟随语言')
-assert(typeof tab.title() === 'string' && tab.title() !== '', 'title 必须返回非空字符串')
+assert(registered.tabs.length === 0, `右侧栏 tab 类型应已退场，实际 ${registered.tabs.length}`)
+assert(entry.inject.length === 1 && entry.inject[0] === 'slots',
+  `client 只应依赖 slots，实际 ${entry.inject.join(',')}`)
 
-const seats = registered.slots.map(item => item.descriptor.name).sort()
-assert(seats.length === 2, `应注册两个席位，实际 ${seats.join(',')}`)
-assert(seats[0] === 'sidebar.right.pane.tab', `缺少 body 席位：${seats.join(',')}`)
-assert(seats[1] === 'sidebar.right.pane.tab.title', `缺少 title 席位：${seats.join(',')}`)
-for (const item of registered.slots) {
-  assert(item.descriptor.key === 'dsh-ofm-quota', `席位 key 必须与 tab id 一致：${item.descriptor.key}`)
-  assert(typeof item.component === 'function', '席位必须注册组件')
+const bySeat = seat => registered.slots.filter(item => item.descriptor.name === seat)
+const panellist = bySeat('sidebar.panellist')
+const panels = bySeat('main')
+assert(panellist.length === 2, `左侧栏应有 2 个图标，实际 ${panellist.length}`)
+assert(panels.length === 2, `main 应有 2 个面板，实际 ${panels.length}`)
+
+// 图标 id 与 main key 必须一一配对：宿主按「同 id」把图标点击接到面板上，
+// 少一边就是点了没反应，而且这个错误在界面上完全静默。
+const iconIds = panellist.map(item => item.descriptor.id).sort()
+const panelKeys = panels.map(item => item.descriptor.key).sort()
+assert(JSON.stringify(iconIds) === JSON.stringify(panelKeys),
+  `图标 id 与面板 key 必须一致：${iconIds.join(',')} vs ${panelKeys.join(',')}`)
+assert(iconIds[0] === 'dsh-ofm-quota' && iconIds[1] === 'dsh-ofm-quota:8788',
+  `面板 id 不符：${iconIds.join(',')}`)
+for (const item of panellist) {
+  const { label, order } = item.descriptor
+  assert(typeof label === 'function', '侧栏图标的 label 必须是函数，否则不跟随语言')
+  assert(typeof label() === 'string' && label() !== '', 'label 必须返回非空字符串')
+  // 没有 order 的条目会被宿主收进「更多」，用户明确要求不要被收进去。
+  assert(Number.isFinite(order), '侧栏图标必须有 order，否则会被收进「更多」')
 }
+assert(panellist[0].descriptor.order < panellist[1].descriptor.order, 'order 应稳定递增')
 
-// 组件在最小 props 下不得抛错（宿主会传 { useTabInfo } / sessionId）。
-const body = registered.slots.find(item => item.descriptor.name === 'sidebar.right.pane.tab').component
-const title = registered.slots.find(item => item.descriptor.name === 'sidebar.right.pane.tab.title').component
-body({ useTabInfo: () => ({ tab: { visible: false } }), sessionId: 's1' })
-body({ sessionId: 's1' })
-title({ useTabInfo: () => ({ tab: { title: 'x' } }) })
-title({})
+const chips = bySeat('conversation.input.right')
+assert(chips.length === 1, `模型旁应有一个余额 chip，实际 ${chips.length}`)
+assert(chips[0].descriptor.id === 'ofm-quota:balance', `chip id 不符：${chips[0].descriptor.id}`)
+assert(bySeat('conversation.input.activity').length === 0,
+  '不得占用 conversation.input.activity：那是 single 槽，已被 registerUi 占着')
+
+// 组件在最小 props 下不得抛错。chip 首帧是 loading，必须安静返回 null，
+// 不能在余额还没到时先画一个 0 或一个「—」。
+for (const item of registered.slots) assert(typeof item.component === 'function', '席位必须注册组件')
+const creditsPanel = panels.find(item => item.descriptor.key === 'dsh-ofm-quota').component
+const wbPanel = panels.find(item => item.descriptor.key === 'dsh-ofm-quota:8788').component
+const iconQuota = panellist.find(item => item.descriptor.id === 'dsh-ofm-quota').component
+const iconWb = panellist.find(item => item.descriptor.id === 'dsh-ofm-quota:8788').component
+assert(creditsPanel({}).type === 'div', '额度主面板应返回容器')
+assert(wbPanel({}).type === 'div', '8788 主面板应返回容器')
+iconQuota({ size: 20, active: true })
+iconQuota({})
+iconWb({ size: 20, active: false })
+assert(chips[0].component({}) === null, '余额未就绪时 chip 必须返回 null（不能先画 0）')
 
 // ── 路由 URL：绝不能带前导斜杠 ───────────────────────────────
 //
@@ -165,66 +186,52 @@ if (typeof routeUrl !== 'function') throw new Error('client 必须暴露 routeUr
   }
 }
 
-// ── 三段渲染：融合后的正文必须真的画得出来 ────────────────────
+// ── 主面板渲染：额度与积分必须在同一屏里 ──────────────────────
 //
-// 0.2.0 把两个插件的入口并进一个页签，正文变成「分段导航 + 三选一面板」。
-// 这条锁住三件在浏览器里才会暴露的事：分段标签齐全、默认段是接口额度、
-// 另两段（Dashboard / 8788 的 iframe）在数据未到的第一帧不抛错。
-// 此前 client.js 的 createElement 桩直接返回 null，整棵树没人看过。
+// 用户在 m01302 说「接口额度和积分其实是一件事」，所以主面板不再分段切换，
+// 而是额度在上、积分在下堆叠。这条锁住三件只在浏览器里才会暴露的事：两段都在
+// 同一棵树里、分隔线在、8788 是独立面板且 iframe 仍然 lazy。此前 createElement
+// 桩直接返回 null，整棵树没有任何人看过。
 const textOf = (node) => {
   if (node === null || node === undefined || typeof node === 'boolean') return ''
   if (typeof node === 'string' || typeof node === 'number') return String(node)
   if (Array.isArray(node)) return node.map(textOf).join('')
   return textOf(node.props?.children)
 }
-const find = (node, className) => {
-  if (!node || typeof node !== 'object') return null
-  if (node.props?.className === className) return node
+const findAll = (node, className, out = []) => {
+  if (!node || typeof node !== 'object') return out
+  if (node.props?.className === className) out.push(node)
   const kids = node.props?.children
-  for (const kid of Array.isArray(kids) ? kids : [kids]) {
-    const hit = find(kid, className)
-    if (hit !== null) return hit
-  }
-  return null
-}
-const shell = body({ useTabInfo: () => ({ tab: { visible: true } }), sessionId: 's1' })
-assert(typeof shell.type === 'function', '正文必须渲染出统一分段组件')
-const unifiedShell = shell.type
-const renderPane = (pane) => {
-  paneOverride = pane
-  paneOverrideUsed = false
-  const tree = unifiedShell({ visible: true })
-  paneOverride = null
-  return tree
+  for (const kid of Array.isArray(kids) ? kids : [kids]) findAll(kid, className, out)
+  return out
 }
 
 {
+  const tree = creditsPanel({})
+  assert(tree.props?.className === 'ofmq-main', `主面板容器类名不符：${tree.props?.className}`)
+  const panes = findAll(tree, 'ofmq-pane')
+  assert(panes.length === 2, `额度与积分必须同屏两段，实际 ${panes.length} 段`)
+  assert(panes[0].props.children?.type?.name === 'QuotaPanel',
+    `第一段必须是接口额度面板，实际 ${panes[0].props.children?.type?.name}`)
+  assert(panes[1].props.children?.type?.name === 'Dashboard',
+    `第二段必须是积分面板，实际 ${panes[1].props.children?.type?.name}`)
+  assert(findAll(tree, 'ofmq-main-sep').length === 1, '两段之间必须有分隔线')
 
-  const quotaTree = renderPane('quota')
-  const segText = textOf(find(quotaTree, 'ofmq-seg'))
-  for (const label of ['接口额度', '积分', '8788']) {
-    assert(segText.includes(label), `分段导航缺少「${label}」，实际：${segText}`)
-  }
-  const quotaPane = find(quotaTree, 'ofmq-pane')
-  assert(quotaPane !== null, '统一 tab 必须画出内容容器')
-  assert(quotaPane.props.children?.type?.name === 'QuotaPanel',
-    `默认段必须是接口额度面板，实际 ${quotaPane.props.children?.type?.name}`)
+  const dashTree = panes[1].props.children.type({})
+  assert(findAll(dashTree, 'crh-root').length > 0, 'Dashboard 首帧必须画出根节点（数据未到也不能崩）')
+  assert(findAll(dashTree, 'crh-root')[0].props.ref !== undefined, 'Dashboard 根节点必须带 ref 以供高度兜底')
+}
 
-  const creditsTree = renderPane('credits')
-  const dashNode = find(creditsTree, 'ofmq-pane').props.children
-  assert(typeof dashNode.type === 'function', '积分段必须渲染出 Dashboard')
-  const dashTree = dashNode.type({})
-  assert(find(dashTree, 'crh-root') !== null, 'Dashboard 首帧必须画出根节点（数据未到也不能崩）')
-  assert(find(dashTree, 'crh-root').props.ref !== undefined, 'Dashboard 根节点必须带 ref 以供高度兜底')
-
-  const wbTree = renderPane('wb')
-  const frameNode = find(wbTree, 'ofmq-pane').props.children
-  assert(frameNode.type?.name === 'WbFrame', `8788 段必须是 WbFrame，实际 ${frameNode.type?.name}`)
-  const frameTree = frameNode.type({})
-  const iframe = find(frameTree, 'crh-wbframe-el')
-  assert(iframe !== null, '8788 段必须画出 iframe')
-  assert(iframe.props.src === 'http://127.0.0.1:8788', `iframe 默认地址应为 8788，实际 ${iframe.props.src}`)
-  assert(iframe.props.loading === 'lazy', 'iframe 必须 lazy 加载，避免未打开时也拉整页 SPA')
+{
+  const tree = wbPanel({})
+  assert(tree.props?.className === 'ofmq-main-8788', `8788 面板容器类名不符：${tree.props?.className}`)
+  const frameNode = tree.props.children
+  assert(frameNode.type?.name === 'WbFrame', `8788 面板必须是 WbFrame，实际 ${frameNode.type?.name}`)
+  const iframe = findAll(frameNode.type({}), 'crh-wbframe-el')
+  assert(iframe.length === 1, '8788 面板必须画出 iframe')
+  assert(iframe[0].props.src === 'http://127.0.0.1:8788',
+    `iframe 默认地址应为 8788，实际 ${iframe[0].props.src}`)
+  assert(iframe[0].props.loading === 'lazy', 'iframe 必须 lazy 加载，避免未打开时也拉整页 SPA')
 }
 
 console.log('client-test PASS')

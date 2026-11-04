@@ -1,16 +1,17 @@
 /**
  * dsh-ofm-quota — 浏览器半身。
  *
- * 注册一个 DSH 原生右侧栏 tab（`ctx.sidebarRightTabs` + keyed slots
- * `sidebar.right.pane.tab` / `.title`），展示各接入接口的剩余额度与实时消耗。
+ * 注册三处 UI：
+ *   1. 左侧栏两个图标（`sidebar.panellist` + 同名 `main` 面板）：「额度与积分」
+ *      和「8788」。图标 id 必须与 main 的 key 字面一致 —— 宿主按同 id 把两者
+ *      配对，少一边就是点了没反应。
+ *   2. 「额度与积分」主面板：接口额度在上、积分在下同屏堆叠。用户的原话是
+ *      「接口额度和积分其实是一件事」，所以这里刻意不再分段切换。
+ *   3. 模型选择器右侧的余额 chip（`conversation.input.right`）：显示上一次请求
+ *      实际走到的 provider 及其余额。
  *
- * 为什么不用 better-sidebar 的 `ctx.betterSidebar.registerTab`：那是一条额外的
- * 硬依赖，而 DSH 0.2.1 起自带原生右侧栏（`ctx.sidebarRightTabs`），
- * dsh-my-guardian 也已从前者迁移到后者。走原生席位意味着本插件不装
- * better-sidebar 也能用；装了的话，两个 tab 各归各，互不影响。
- *
- * 数据源：同源 `GET /api/ofm-quota/status`，tab 可见时轮询。宿主给的
- * `useTabInfo()` 提供 `tab.visible`，不可见就停表，空闲零请求。
+ * 为什么不再用右侧栏 tab（0.2.0 曾这么做）：用户反馈右侧栏看不直观，且两者
+ * 本是同一件事。`sidebar.right.pane.tab` 那条注册路径已整体退场。
  *
  * 手写 ModuleLoader bundle：无构建步骤，只 require 宿主已提供的 `react`。
  * 颜色全部走主题变量，深浅色切换不重画。
@@ -25,11 +26,13 @@ window.__ModuleLoader__.load({
 
     const { createElement, useEffect, useMemo, useRef, useState } = require('react')
 
-    /** 原生页签类型实现身份（官方惯例：包名；全局唯一，也是席位的 key）。 */
-    const TAB_ID_PKG = 'dsh-ofm-quota'
-    /** 原生 tab kind（宿主侧 openTab 用）。 */
-    const TAB_KIND = 'dsh-ofm-quota:panel'
-    const TAB_ORDER = 120
+    /** 左侧栏面板身份。id 同时是 sidebar.panellist 的条目 id 与 main 的 key：
+     *  宿主按「同 id 配对」把图标和面板连起来，两处必须字面一致。 */
+    const PANEL_QUOTA = 'dsh-ofm-quota'
+    /** 8788 工作台单独一个图标：它和积分不是一回事，混进一屏滚动会互相打架。 */
+    const PANEL_WB = 'dsh-ofm-quota:8788'
+    /** 余额 chip 的轮询间隔；与 credits status 的 15s 缓存对齐。 */
+    const CHIP_POLL_MS = 15000
     const POLL_MS = 4000
 
     const t = (zh, en) => (locale().startsWith('en') ? en : zh)
@@ -120,6 +123,30 @@ window.__ModuleLoader__.load({
    给宿主标题栏）。搬进 tab 后这三条都要让掉：改回流式高度，滚动交给上层。 */
 .ofmq-pane .crh-root { height:auto !important; max-height:none !important; overflow:visible; }
 .ofmq-pane .crh-scroll { overflow:visible; padding:10px 8px 12px; gap:14px; }
+
+/* ── 左侧栏 main 面板 ───────────────────────────────────────────
+   这里不再是 300–420px 的右侧栏，而是主区整页：额度与积分上下堆叠成一屏，
+   滚动交给这一层（两个子块都是流式高度，谁也别抢滚动条）。 */
+.ofmq-main { display:flex; flex-direction:column; height:100%; min-height:0;
+  overflow-y:auto; overflow-x:hidden; }
+.ofmq-main-sep { flex:0 0 auto; height:1px; margin:2px 12px 0;
+  background:var(--dsw-alias-border-l1,rgba(255,255,255,.1)); }
+.ofmq-main-8788 { flex:0 0 auto; display:flex; flex-direction:column; height:100%; min-height:0; }
+.ofmq-main-8788 iframe { flex:1 1 auto; width:100%; min-height:360px; border:0;
+  background:var(--dsw-alias-bg-base,#0d1117); }
+
+/* ── 模型选择器旁的实时余额 chip ───────────────────────────────
+   尺寸刻意与 composer 里其它紧凑控件齐平（22px 高、11px 字）。不设 pointer
+   cursor：它只是读数，不是按钮——点它没有任何事会发生，别给假承诺。 */
+.ofmq-chip { display:inline-flex; align-items:center; gap:5px; max-width:200px; height:22px;
+  padding:0 8px; border-radius:999px; border:1px solid var(--dsw-alias-border-l1,rgba(255,255,255,.14));
+  background:transparent; color:inherit; font-size:11px; line-height:1; white-space:nowrap;
+  cursor:default; user-select:none; }
+.ofmq-chip-prov { min-width:0; overflow:hidden; text-overflow:ellipsis; opacity:.85; }
+.ofmq-chip-num { flex:0 0 auto; font-variant-numeric:tabular-nums; font-weight:600; }
+.ofmq-chip.low { border-color:var(--dsw-alias-state-warn,rgba(255,186,66,.55));
+  color:var(--dsw-alias-state-warn,#ffba42); }
+.ofmq-chip.dead { opacity:.55; }
 `
 
     /* ── 数据 ────────────────────────────────────────────────── */
@@ -650,7 +677,7 @@ window.__ModuleLoader__.load({
 
     /* ── 注册 ────────────────────────────────────────────────── */
 
-    exports.inject = ['slots', 'sidebarRightTabs']
+    exports.inject = ['slots']
 
     exports.apply = function apply(ctx) {
       // 样式：一次注入，卸载时移除。
@@ -677,72 +704,177 @@ window.__ModuleLoader__.load({
         console.error('[dsh-ofm-quota] credits client degraded', error)
       }
 
-      const tabs = ctx.get('sidebarRightTabs', false)
       const slots = ctx.get('slots', false)
-      if (tabs === undefined || tabs === null) return
       if (slots === undefined || slots === null) return
 
-      ctx.effect(() => tabs.register({
-        id: TAB_ID_PKG,
-        kind: TAB_KIND,
-        title: () => t('额度与积分', 'Quotas & Credits'),
-        // guide 条目 id 必填：缺了它注册不报错，但宿主会把 entryId: undefined
-        // 传给 sidebar.right.tab.guide.entry 席位（静默降级）。
-        guide: [{ id: TAB_ID_PKG, order: TAB_ORDER, title: () => t('接口额度', 'Endpoint quotas') }],
-      }), 'dsh-ofm-quota: tab type')
+      /* 左侧栏两个图标。id 必须与下面 main 的 key 字面一致：sidebar.panellist
+         的每个 id 都指向同名 main 面板，这是宿主的配对规则，不是本插件的约定。 */
+      ctx.effect(() => slots.inject('sidebar.panellist', () => slots.register({
+        name: 'sidebar.panellist',
+        id: PANEL_QUOTA,
+        order: 30,
+        label: () => t('额度与积分', 'Quotas & Credits'),
+      }, QuotaPanelIcon)), 'dsh-ofm-quota: panellist credits')
 
-      ctx.effect(() => slots.inject('sidebar.right.pane.tab', () =>
-        slots.register({ name: 'sidebar.right.pane.tab', key: TAB_ID_PKG }, QuotaTabBody),
-      ), 'dsh-ofm-quota: tab body')
+      ctx.effect(() => slots.inject('sidebar.panellist', () => slots.register({
+        name: 'sidebar.panellist',
+        id: PANEL_WB,
+        order: 31,
+        label: () => '8788',
+      }, WbPanelIcon)), 'dsh-ofm-quota: panellist 8788')
 
-      ctx.effect(() => slots.inject('sidebar.right.pane.tab.title', () =>
-        slots.register({ name: 'sidebar.right.pane.tab.title', key: TAB_ID_PKG }, QuotaTabTitle),
-      ), 'dsh-ofm-quota: tab title')
-    }
+      /* 模型选择器旁的实时余额。为什么是 conversation.input.right 而不是
+         conversation.input.activity：后者是 single 槽且已被 registerUi 占着，
+         塞进去等于把别人的功能挤掉。 */
+      ctx.effect(() => slots.inject('conversation.input.right', () => slots.register({
+        name: 'conversation.input.right',
+        id: 'ofm-quota:balance',
+        order: 30,
+        label: () => t('接口余额', 'Endpoint balance'),
+      }, BalanceChip)), 'dsh-ofm-quota: balance chip')
 
-    /** 原生 tab body 席位：适配成 { sessionId, visible } 契约。 */
-    function QuotaTabBody(props) {
-      const info = typeof props.useTabInfo === 'function' ? props.useTabInfo() : undefined
-      return createElement(UnifiedTabBody, { visible: info?.tab?.visible !== false })
+      ctx.effect(() => slots.inject('main', () => slots.register({
+        name: 'main',
+        key: PANEL_QUOTA,
+      }, QuotaMainPanel)), 'dsh-ofm-quota: main credits')
+
+      ctx.effect(() => slots.inject('main', () => slots.register({
+        name: 'main',
+        key: PANEL_WB,
+      }, WbMainPanel)), 'dsh-ofm-quota: main 8788')
     }
 
     /**
-     * 统一 tab 的正文：把两个原入口收进同一页。
+     * 额度 + 积分的主面板：一屏两段，上面额度、下面积分。
      *
-     * 为什么分段而不是堆叠：右侧栏只有 300–420px，「接口额度」是主视图，堆叠会让
-     * 它被 8788 账户、渠道账号、密钥三节推到一屏以外。
-     *
-     * 为什么非活动段整段卸载：QuotaPanel 与 Dashboard 各自带轮询（4s / 30s），
-     * 卸载即停表，切回来重新挂载再拉一次——闲置时零请求。
+     * 用户的原话是「接口额度和积分其实是一件事」，所以这里不再分段切换——那等于
+     * 把一件事重新切成两页。主区高度够，堆叠才有因果：先看还剩多少，再看这些
+     * 额度落在哪些账号里。
      */
-    function UnifiedTabBody({ visible }) {
-      const [pane, setPane] = useState('quota')
-      const panes = [
-        { id: 'quota', label: t('接口额度', 'Endpoints') },
-        { id: 'credits', label: t('积分', 'Credits') },
-        { id: 'wb', label: '8788' },
-      ]
-      return createElement('div', { className: 'ofmq-unified' },
-        createElement('div', { className: 'ofmq-seg' },
-          panes.map(item => createElement('button', {
-            key: item.id,
-            type: 'button',
-            className: `ofmq-segbtn${pane === item.id ? ' on' : ''}`,
-            onClick: () => setPane(item.id),
-          }, item.label))),
+    function QuotaMainPanel() {
+      return createElement('div', { className: 'ofmq-main' },
         createElement('div', { className: 'ofmq-pane' },
-          pane === 'quota'
-            ? createElement(QuotaPanel, { visible })
-            : pane === 'credits'
-              ? createElement(creditsClient.Dashboard)
-              : createElement(creditsClient.WbFrame)),
-      )
+          createElement(QuotaPanel, { visible: true })),
+        createElement('div', { className: 'ofmq-main-sep' }),
+        createElement('div', { className: 'ofmq-pane' },
+          createElement(creditsClient.Dashboard)))
     }
 
-    /** 原生 tab title 席位：宿主给定标题优先，否则回退本插件文案。 */
-    function QuotaTabTitle(props) {
-      const info = typeof props.useTabInfo === 'function' ? props.useTabInfo() : undefined
-      return createElement('span', null, info?.tab?.title ?? t('接口额度', 'Endpoint quotas'))
+    /** 8788 工作台整页嵌入。不代认证：登录令牌在它自己的 sessionStorage 里。 */
+    function WbMainPanel() {
+      return createElement('div', { className: 'ofmq-main-8788' },
+        createElement(creditsClient.WbFrame))
+    }
+
+    /** 侧栏图标：线性、跟随 currentColor，选中时略加粗。 */
+    function QuotaPanelIcon({ size, active }) {
+      const edge = typeof size === 'number' && size > 0 ? size : 20
+      return createElement('svg', {
+        width: edge,
+        height: edge,
+        viewBox: '0 0 20 20',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: active ? 1.7 : 1.4,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      },
+        createElement('rect', { x: 2, y: 6, width: 13, height: 8, rx: 2 }),
+        createElement('path', { d: 'M17.5 9v2' }),
+        createElement('path', { d: 'M5 8.5v3M8.5 8.5v3M12 8.5v3' }))
+    }
+
+    function WbPanelIcon({ size, active }) {
+      const edge = typeof size === 'number' && size > 0 ? size : 20
+      return createElement('svg', {
+        width: edge,
+        height: edge,
+        viewBox: '0 0 20 20',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: active ? 1.7 : 1.4,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      },
+        createElement('rect', { x: 2, y: 4, width: 16, height: 12, rx: 2 }),
+        createElement('path', { d: 'M2 8h16' }),
+        createElement('path', { d: 'M4.5 6h.01M6.5 6h.01' }))
+    }
+
+    /**
+     * 模型选择器右侧的实时余额。
+     *
+     * 数据取自 credits 半身的 status：`ofm.active` 是「上一次请求真的走了谁」加
+     * 该 provider 的余额（wb-proxy 会被映射成 8788 面板的积分）。浏览器端没有
+     * model 选择服务，拿不到 composer 里「选中」的模型，所以用「实际调用」——
+     * 那才是真正花掉额度的那个。
+     *
+     * 取不到就明说取不到（本插件的硬约束）：不拿旧数字糊，也不拿 0 顶。
+     */
+    function BalanceChip() {
+      const [state, setState] = useState({ phase: 'loading', active: null, error: '' })
+      useEffect(() => {
+        let alive = true
+        let timer = 0
+        const pull = async () => {
+          try {
+            const res = await fetch(creditsStatusUrl(), { credentials: 'same-origin' })
+            if (!res.ok) throw new Error(`HTTP ${res.status}`)
+            const body = await res.json()
+            const active = body?.ofm?.active ?? null
+            if (!alive) return
+            setState({ phase: active === null ? 'empty' : 'ready', active, error: '' })
+          } catch (error) {
+            if (!alive) return
+            setState({ phase: 'error', active: null, error: String(error?.message || error) })
+          }
+        }
+        pull()
+        // status 自己带 15s 缓存，再快也只是打缓存。
+        timer = setInterval(pull, CHIP_POLL_MS)
+        return () => {
+          alive = false
+          clearInterval(timer)
+        }
+      }, [])
+
+      if (state.phase === 'loading' || state.phase === 'empty') return null
+      if (state.phase === 'error') {
+        return createElement('span', {
+          className: 'ofmq-chip dead',
+          title: t(`余额取不到：${state.error}`, `Balance unavailable: ${state.error}`),
+        }, t('余额取不到', 'no balance'))
+      }
+      const { active } = state
+      const known = typeof active.remaining === 'number' && Number.isFinite(active.remaining)
+      const spent = known && active.remaining <= 0
+      return createElement('span', {
+        className: `ofmq-chip${spent ? ' low' : ''}`,
+        title: t(
+          `${active.provider} / ${active.model} · 最近调用 ${new Date(active.at).toLocaleString()}`,
+          `${active.provider} / ${active.model} · last call ${new Date(active.at).toLocaleString()}`,
+        ),
+      },
+        createElement('span', { className: 'ofmq-chip-prov' }, active.provider),
+        createElement('span', { className: 'ofmq-chip-num' },
+          known ? compactNumber(active.remaining) : t('取不到', 'n/a')))
+    }
+
+    /** 1 234 567 → 1.2M，123 456 → 123k。chip 宽度要稳，只留一位有效小数。 */
+    function compactNumber(value) {
+      const n = Number(value)
+      if (!Number.isFinite(n)) return '—'
+      if (Math.abs(n) >= 1e6) return `${(n / 1e6).toFixed(1)}M`
+      if (Math.abs(n) >= 1e5) return `${Math.round(n / 1e3)}k`
+      return Math.round(n).toLocaleString('en-US')
+    }
+
+    /** credits 半身 status 的相对 URL。同 apiUrl 规则：绝不能带前导斜杠。 */
+    function creditsStatusUrl() {
+      const base = new URL('.', document.baseURI)
+      return new URL('api/credits-hub/status', base).toString()
     }
 
     exports.QuotaPanel = QuotaPanel

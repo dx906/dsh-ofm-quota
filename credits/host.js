@@ -296,9 +296,36 @@ async function collectOfm(home) {
 
   providers.sort((a, b) => b.total - a.total)
 
+  // 当前实际在用的接口：取 ofm-quota 台账里最近一次真实调用的 provider，再配上
+  // 它在上面 providers 里的余额。语义是「上一次请求真的走了谁」，不是「composer
+  // 里选中的是谁」——后者浏览器端拿不到（客户端没有 model 选择服务）。
+  // 余额取不到时给 null 而不是 0：前端要显式写「取不到」，不能拿 0 冒充。
+  const endpointStats = (ledger && ledger.endpoints) || {}
+  let recent = null
+  for (const [key, value] of Object.entries(endpointStats)) {
+    const at = num(value && value.lastAt)
+    if (!Number.isFinite(at) || at <= 0) continue
+    if (recent === null || at > recent.at) recent = { key, at, value }
+  }
+  let active = null
+  if (recent !== null) {
+    const provider = str(recent.value && recent.value.provider) || str(recent.key).split('/')[0]
+    const suffix = str(recent.key).split('/').slice(1).join('/')
+    const hit = providers.find((item) => item.provider === provider) || null
+    active = {
+      provider,
+      model: str(recent.value && recent.value.model) || suffix,
+      at: recent.at,
+      ok: hit !== null && hit.ok !== false,
+      unit: hit === null ? '' : hit.unit,
+      remaining: hit === null ? null : hit.total,
+    }
+  }
+
   return {
     home,
     providers,
+    active,
     pending,
     remain: providers.reduce((sum, provider) => sum + provider.total, 0),
     checkin:
@@ -479,6 +506,16 @@ export async function collectSnapshot(config, state) {
   ])
   const wbRemain = wb.ok ? num(wb.remain) : 0
   const ofmRemain = ofm.ok ? num(ofm.remain) : 0
+  // 名义 provider 与渠道账号不是同一套名字。DSH 里选中的 `wb-proxy` 的 baseURL 是
+  // `http://127.0.0.1:8788/v1`（见 profile 的 cordis.patch.yml），它的额度就是 8788
+  // 面板上那点积分，不在 ofm 渠道账号表里。不补这条映射，模型旁的 chip 会长期显示
+  // 「取不到」——而它明明能取到。
+  if (ofm && ofm.active && ofm.active.remaining === null && wb && wb.ok && ofm.active.provider === 'wb-proxy') {
+    ofm.active.remaining = num(wb.remain)
+    ofm.active.unit = 'credits'
+    ofm.active.ok = true
+    ofm.active.source = 'workbench-8788'
+  }
   return {
     at: Date.now(),
     wb,
