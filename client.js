@@ -87,6 +87,24 @@ window.__ModuleLoader__.load({
 .ofmq-kv { display:flex; justify-content:space-between; gap:8px; font-size:11px; opacity:.75; }
 .ofmq-switch { display:flex; align-items:center; gap:6px; font-size:11.5px; opacity:.85; }
 .ofmq-switch input { accent-color:var(--dsw-alias-state-success-primary,#4caf72); }
+
+/* ── 统一 tab 的分段导航 ─────────────────────────────────────────
+   右侧栏只有 300–420px 宽：两个原入口（接口额度 / 积分与面板）如果上下堆叠，
+   核心的额度视图会被一屏以外的东西推走，所以做成分段切换而不是长页面。 */
+.ofmq-unified { display:flex; flex-direction:column; min-width:0; }
+.ofmq-seg { display:flex; gap:4px; padding:6px 8px 2px; }
+.ofmq-segbtn { border:1px solid transparent; background:transparent; color:inherit;
+  font:inherit; font-size:11.5px; line-height:18px; padding:2px 10px; border-radius:999px;
+  cursor:pointer; opacity:.6; transition:opacity 120ms ease, background 120ms ease; }
+.ofmq-segbtn:hover { opacity:.9; }
+.ofmq-segbtn.on { opacity:1; border-color:var(--dsw-alias-border-l1,rgba(255,255,255,.16));
+  background:color-mix(in srgb, currentColor 7%, transparent); }
+.ofmq-pane { display:flex; flex-direction:column; min-width:0; }
+
+/* 积分段在半身里本来是整页 main 面板（自己撑满高度、自己内部滚动、顶部留 28px
+   给宿主标题栏）。搬进 tab 后这三条都要让掉：改回流式高度，滚动交给上层。 */
+.ofmq-pane .crh-root { height:auto !important; max-height:none !important; overflow:visible; }
+.ofmq-pane .crh-scroll { overflow:visible; padding:10px 8px 12px; gap:14px; }
 `
 
     /* ── 数据 ────────────────────────────────────────────────── */
@@ -565,7 +583,37 @@ window.__ModuleLoader__.load({
     /** 原生 tab body 席位：适配成 { sessionId, visible } 契约。 */
     function QuotaTabBody(props) {
       const info = typeof props.useTabInfo === 'function' ? props.useTabInfo() : undefined
-      return createElement(QuotaPanel, { visible: info?.tab?.visible !== false })
+      return createElement(UnifiedTabBody, { visible: info?.tab?.visible !== false })
+    }
+
+    /**
+     * 统一 tab 的正文：把两个原入口收进同一页。
+     *
+     * 为什么分段而不是堆叠：右侧栏只有 300–420px，「接口额度」是主视图，堆叠会让
+     * 它被 8788 账户、渠道账号、密钥三节推到一屏以外。
+     *
+     * 为什么非活动段整段卸载：QuotaPanel 与 Dashboard 各自带轮询（4s / 30s），
+     * 卸载即停表，切回来重新挂载再拉一次——闲置时零请求。
+     */
+    function UnifiedTabBody({ visible }) {
+      const [pane, setPane] = useState('quota')
+      const panes = [
+        { id: 'quota', label: t('接口额度', 'Endpoints') },
+        { id: 'credits', label: t('积分与面板', 'Credits') },
+      ]
+      return createElement('div', { className: 'ofmq-unified' },
+        createElement('div', { className: 'ofmq-seg' },
+          panes.map(item => createElement('button', {
+            key: item.id,
+            type: 'button',
+            className: `ofmq-segbtn${pane === item.id ? ' on' : ''}`,
+            onClick: () => setPane(item.id),
+          }, item.label))),
+        createElement('div', { className: 'ofmq-pane' },
+          pane === 'quota'
+            ? createElement(QuotaPanel, { visible })
+            : createElement(creditsClient.Dashboard)),
+      )
     }
 
     /** 原生 tab title 席位：宿主给定标题优先，否则回退本插件文案。 */
@@ -1290,6 +1338,9 @@ window.__ModuleLoader__.load({
     }
 
     const exports = { name: 'dsh-credits-hub' }
+
+    // 供上半身的统一 tab 直接渲染：Dashboard 自管数据与轮询，这里只把它交出去。
+    exports.Dashboard = Dashboard
 
     // 关键：不要在插件顶层声明 inject: ['slots']。
     //
