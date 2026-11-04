@@ -439,5 +439,5 @@ DSH 的插件 API 仍在快速演进（`0.1.x` / `0.2.x` 并存）。本插件�
 ## 致谢
 
 - **[Our Free Model](https://github.com/Ebony-Vinyl/dsh-our-free-model)** — 本插件管理的渠道聚合层，也是本项目的存在理由。
-- **dsh-better-sidebar** — 右侧栏卡片的形态参考。
+- **dsh-better-sidebar** — 早期右侧栏卡片的形态参考（0.2.1 起改用左侧栏原生席位）。
 - **dsh-my-guardian** — 原生 sidebarRightTabs + slots 写法的参考实现。
