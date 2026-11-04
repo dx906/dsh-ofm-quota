@@ -86,6 +86,10 @@ window.__ModuleLoader__.load({
 .ofmq-bar-fill.gone { background:var(--dsw-alias-state-error-primary,#e05252); }
 .ofmq-empty { padding:16px 8px; text-align:center; font-size:12px; opacity:.6; line-height:1.7; }
 .ofmq-section { font-size:11px; opacity:.6; padding:6px 2px 0; letter-spacing:.02em; }
+/* 数据新鲜度：额度必须能自证「什么时候读到的」，否则「实时」只是口号 */
+.ofmq-fresh { display:flex; flex-wrap:wrap; gap:2px 14px; padding:0 14px 8px;
+  font-size:11px; opacity:.62; font-variant-numeric:tabular-nums; }
+.ofmq-fresh-stale { color:var(--dsw-alias-warning,#e0a030); opacity:1; }
 /* 余额预警：一条顶在最上面的窄带，不抢余额卡片的注意力，但躲不开。 */
 .ofmq-warn { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px;
   padding:6px 10px; border-radius:8px; font-size:11px; line-height:1.4;
@@ -120,20 +124,61 @@ window.__ModuleLoader__.load({
 .ofmq-pane { display:flex; flex-direction:column; min-width:0; }
 
 /* 积分段在半身里本来是整页 main 面板（自己撑满高度、自己内部滚动、顶部留 28px
-   给宿主标题栏）。搬进 tab 后这三条都要让掉：改回流式高度，滚动交给上层。 */
+   给宿主标题栏）。搬进 main 面板后不再自己撑满——高度由下面的分栏规则分配。 */
 .ofmq-pane .crh-root { height:auto !important; max-height:none !important; overflow:visible; }
 .ofmq-pane .crh-scroll { overflow:visible; padding:10px 8px 12px; gap:14px; }
 
 /* ── 左侧栏 main 面板 ───────────────────────────────────────────
-   这里不再是 300–420px 的右侧栏，而是主区整页：额度与积分上下堆叠成一屏，
-   滚动交给这一层（两个子块都是流式高度，谁也别抢滚动条）。 */
+   主区整页：额度在上、积分在下，**两段都吃满可用高度**。
+   额度段吃掉自己需要的高度（最多 58%，超了自己滚），剩下的全给积分段。
+   分栏而不是整页滚：整页滚的话，额度一多就再也看不见顶部的合计。 */
 .ofmq-main { display:flex; flex-direction:column; height:100%; min-height:0;
-  overflow-y:auto; overflow-x:hidden; }
-.ofmq-main-sep { flex:0 0 auto; height:1px; margin:2px 12px 0;
+  overflow:hidden; }
+.ofmq-main-sec { display:flex; flex-direction:column; min-width:0; min-height:0; }
+.ofmq-main-sec-quota { flex:0 1 auto; max-height:58%; overflow-y:auto; overflow-x:hidden;
+  overscroll-behavior:contain; }
+.ofmq-main-sec-credits { flex:1 1 auto; overflow:hidden; }
+/* 积分段自己滚：把上面「改回流式高度」的规则在这一层收回来，否则内容会把整格撑破 */
+.ofmq-main-sec-credits .crh-root { height:100% !important; max-height:none !important;
+  overflow:hidden; }
+.ofmq-main-sec-credits .crh-scroll { overflow-y:auto; overflow-x:hidden;
+  overscroll-behavior:contain; padding:8px 10px 14px; gap:16px; }
+.ofmq-main-sep { flex:0 0 auto; height:1px; margin:0 12px;
   background:var(--dsw-alias-border-l1,rgba(255,255,255,.1)); }
-.ofmq-main-8788 { flex:0 0 auto; display:flex; flex-direction:column; height:100%; min-height:0; }
-.ofmq-main-8788 iframe { flex:1 1 auto; width:100%; min-height:360px; border:0;
-  background:var(--dsw-alias-bg-base,#0d1117); }
+/* ── 两段共用一套卡片语言 ───────────────────────────────────────
+   额度段的 .ofmq-* 与积分段的 .crh-* 历史上各自长成一套（8px vs 12px 圆角、
+   1px vs .5px 描边、6px vs 12px 内距），并排放在一屏里像两个插件拼起来的。
+   这里只覆盖这两段内部的选择器，右栏时代的 .ofmq-root 不受影响。 */
+/* 右栏时代 .ofmq-root 自带 6/8px 内距，进主区后交还给每段自己的 head 行 */
+.ofmq-main .ofmq-root { padding:0; gap:0; }
+.ofmq-main .ofmq-head,
+.ofmq-main-sec-credits .crh-head { display:flex; align-items:center; gap:4px 8px;
+  flex-wrap:wrap; flex:0 0 auto; padding:14px 14px 10px; }
+.ofmq-main .ofmq-head .ofmq-title,
+.ofmq-main-sec-credits .crh-total { font-size:13px; font-weight:600; flex:1; }
+.ofmq-main .ofmq-sum,
+.ofmq-main-sec-credits .crh-split { padding:0 14px 4px; }
+.ofmq-main .ofmq-row,
+.ofmq-main-sec-credits .crh-row { padding:12px 14px; gap:6px;
+  border-radius:var(--dsw-radius-md,12px);
+  border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2,rgba(255,255,255,.12)));
+  background:var(--dsw-alias-settings-card-fill,transparent); }
+.ofmq-main .ofmq-row-flat, .ofmq-main-sec-credits .crh-row.flat { padding:10px 14px; }
+.ofmq-main .ofmq-list,
+.ofmq-main-sec-credits .crh-sec-body { gap:10px; padding:0 14px; }
+.ofmq-main .ofmq-section,
+.ofmq-main-sec-credits .crh-sec-head { font-size:12px; font-weight:600; opacity:1;
+  color:var(--dsw-alias-label-secondary); letter-spacing:.02em; padding:14px 2px 8px; }
+.ofmq-main .ofmq-empty,
+.ofmq-main-sec-credits .crh-empty { padding:20px 14px; }
+
+/* WB Proxy 看板：整页 iframe，不再固定 720px 上限，撑满剩下的高度 */
+.ofmq-main-wb { flex:1 1 auto; display:flex; flex-direction:column; height:100%;
+  min-height:0; }
+.ofmq-main-wb .crh-wbframe { flex:1 1 auto; min-height:0; gap:0; }
+.ofmq-main-wb .crh-wbframe-el { flex:1 1 0; height:auto; min-height:0;
+  border:0; border-radius:0; }
+.ofmq-main-wb .crh-wbframe-foot { flex:0 0 auto; padding:4px 12px 6px; }
 
 /* ── 模型选择器旁的实时余额 chip ───────────────────────────────
    尺寸刻意与 composer 里其它紧凑控件齐平（22px 高、11px 字）。不设 pointer
@@ -299,10 +344,10 @@ window.__ModuleLoader__.load({
             : known
               ? createElement('span', null,
                   `${t('剩余', 'left')} ${formatNumber(card.remaining)} ${unitLabel(card.unit)}`)
-              : createElement('span', null,
+              : createElement('span', { className: 'ofmq-err' },
                   card.refreshedAt === 0
                     ? t('余额未读取 · 点「刷新余额」', 'not read yet · press Balances')
-                    : t('余额未知', 'quota unknown')),
+                    : t('取不到（最近一次读取失败）', 'unavailable (last read failed)')),
           createElement('span', null, `${card.models} ${t('个模型', 'models')}`),
         ),
         known
@@ -379,8 +424,18 @@ window.__ModuleLoader__.load({
             ? createElement('span', null, totalUnknown
                 ? `${t('剩余', 'left')} ${formatNumber(row.quotaRemaining)} ${unitLabel(row.unit)}`
                 : `剩余 ${formatNumber(row.quotaRemaining)} / ${formatNumber(row.quotaTotal)} ${unitLabel(row.unit)}`)
-            : createElement('span', null, t('额度未知', 'quota unknown')),
+            // 未知不再含糊成「额度未知」：要么从没读到，要么上次读失败，两种都
+            // 必须一眼看出是「取不到」——安静地显示一个 0 是最坏的做法。
+            : createElement('span', { className: 'ofmq-err' }, t('取不到', 'unavailable')),
+          row.quotaSource === 'manual'
+            ? createElement('span', { className: 'ofmq-lane' }, t('手填', 'manual'))
+            : null,
         ),
+        known && row.quotaAt > 0
+          ? createElement('div', { className: 'ofmq-kv' },
+              createElement('span', null, t('额度读取于', 'quota read')),
+              createElement('span', null, relativeTime(row.quotaAt)))
+          : null,
         known && !totalUnknown
           ? createElement('div', { className: 'ofmq-bar' },
               createElement('div', { className: `ofmq-bar-fill ${fillClass}`, style: { width: `${Math.round(ratio * 100)}%` } }))
@@ -662,8 +717,27 @@ window.__ModuleLoader__.load({
           )
         : null
 
+      // 数据新鲜度：清单同步与余额读取是两条独立的时间线（前者来自 Our Free
+      // Model 的 catalog，后者来自渠道包）。两者都标出「多久之前」，超时变黄。
+      const catalogAt = Number(status?.catalogSyncedAt) || 0
+      const balanceTimes = Array.isArray(status?.channels)
+        ? status.channels.map(card => Number(card.refreshedAt) || 0).filter(at => at > 0)
+        : []
+      const balanceAt = balanceTimes.length > 0 ? Math.max(...balanceTimes) : 0
+      const balanceStale = balanceAt > 0 && Date.now() - balanceAt > 5 * 60 * 1000
+      const fresh = status === null ? null : createElement('div', { className: 'ofmq-fresh' },
+        createElement('span', null,
+          `${t('接口清单', 'catalog')} ${status.totals?.endpoints ?? 0} ${t('条', 'rows')} · `
+          + (catalogAt > 0 ? `${t('同步于', 'synced')} ${relativeTime(catalogAt)}` : t('尚未同步', 'not synced'))),
+        createElement('span', { className: balanceStale ? 'ofmq-fresh-stale' : undefined },
+          balanceAt > 0
+            ? `${t('余额读取于', 'balances read')} ${relativeTime(balanceAt)}`
+            : t('余额未读取', 'balances not read')),
+      )
+
       return createElement('div', { className: 'ofmq-root' },
         head,
+        fresh,
         controls,
         notice !== '' ? createElement('div', { className: 'ofmq-kv' }, createElement('span', null, notice)) : null,
         body,
@@ -720,7 +794,7 @@ window.__ModuleLoader__.load({
         name: 'sidebar.panellist',
         id: PANEL_WB,
         order: 31,
-        label: () => '8788',
+        label: () => 'WB Proxy',
       }, WbPanelIcon)), 'dsh-ofm-quota: panellist 8788')
 
       /* 模型选择器旁的实时余额。为什么是 conversation.input.right 而不是
@@ -753,16 +827,16 @@ window.__ModuleLoader__.load({
      */
     function QuotaMainPanel() {
       return createElement('div', { className: 'ofmq-main' },
-        createElement('div', { className: 'ofmq-pane' },
+        createElement('div', { className: 'ofmq-main-sec ofmq-main-sec-quota' },
           createElement(QuotaPanel, { visible: true })),
         createElement('div', { className: 'ofmq-main-sep' }),
-        createElement('div', { className: 'ofmq-pane' },
+        createElement('div', { className: 'ofmq-main-sec ofmq-main-sec-credits' },
           createElement(creditsClient.Dashboard)))
     }
 
     /** 8788 工作台整页嵌入。不代认证：登录令牌在它自己的 sessionStorage 里。 */
     function WbMainPanel() {
-      return createElement('div', { className: 'ofmq-main-8788' },
+      return createElement('div', { className: 'ofmq-main-wb' },
         createElement(creditsClient.WbFrame))
     }
 
@@ -1460,7 +1534,7 @@ window.__ModuleLoader__.load({
             h(
               'span',
               { className: 'crh-split' },
-              h('span', null, '8788 ', h('b', null, fmt(totals.wb))),
+              h('span', null, 'WB Proxy ', h('b', null, fmt(totals.wb))),
               h('span', null, 'OFM ', h('b', null, fmt(totals.ofm))),
             ),
             h(
@@ -1495,7 +1569,7 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'crh-sec-head' },
-              t('8788 面板账户', '8788 panel accounts'),
+              t('WB Proxy 账户', 'WB Proxy accounts'),
               h('span', { className: 'pill' }, `${wbAccounts.length} ${t('个', 'accounts')}`),
               wb && wb.baseUrl ? h('span', { className: 'pill' }, wb.baseUrl) : null,
             ),
@@ -1506,7 +1580,7 @@ window.__ModuleLoader__.load({
               wbAccounts.length === 0
                 ? wb && wb.ok === false
                   ? null
-                  : h('div', { className: 'crh-empty' }, t('8788 里还没有账户', 'no account in 8788'))
+                  : h('div', { className: 'crh-empty' }, t('WB Proxy 里还没有账户', 'no account in WB Proxy'))
                 : wbAccounts.map((account) => h(WbAccount, { key: account.uid, account, gain: gains[account.uid] })),
             ),
           ),
@@ -1604,7 +1678,7 @@ window.__ModuleLoader__.load({
         h('iframe', {
           className: 'crh-wbframe-el',
           src: base,
-          title: 'WorkBuddy 8788',
+          title: 'WB Proxy',
           loading: 'lazy',
         }),
         h('div', { className: 'crh-wbframe-foot' },

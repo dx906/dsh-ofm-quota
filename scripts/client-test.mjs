@@ -209,22 +209,29 @@ const findAll = (node, className, out = []) => {
 {
   const tree = creditsPanel({})
   assert(tree.props?.className === 'ofmq-main', `主面板容器类名不符：${tree.props?.className}`)
-  const panes = findAll(tree, 'ofmq-pane')
-  assert(panes.length === 2, `额度与积分必须同屏两段，实际 ${panes.length} 段`)
-  assert(panes[0].props.children?.type?.name === 'QuotaPanel',
-    `第一段必须是接口额度面板，实际 ${panes[0].props.children?.type?.name}`)
-  assert(panes[1].props.children?.type?.name === 'Dashboard',
-    `第二段必须是积分面板，实际 ${panes[1].props.children?.type?.name}`)
-  assert(findAll(tree, 'ofmq-main-sep').length === 1, '两段之间必须有分隔线')
+  // 结构：main > [sec.quota > QuotaPanel, sep, sec.credits > Dashboard]
+  const kids = tree.props.children
+  assert(Array.isArray(kids) && kids.length === 3, `主面板必须恰好三段（额度/分隔/积分），实际 ${kids?.length}`)
+  const quotaSec = kids[0]
+  const creditsSec = kids[2]
+  assert(quotaSec.props?.className === 'ofmq-main-sec ofmq-main-sec-quota',
+    `第一段类名不符：${quotaSec.props?.className}`)
+  assert(quotaSec.props.children?.type?.name === 'QuotaPanel',
+    `第一段必须是接口额度面板，实际 ${quotaSec.props.children?.type?.name}`)
+  assert(kids[1].props?.className === 'ofmq-main-sep', '两段之间必须有分隔线')
+  assert(creditsSec.props?.className === 'ofmq-main-sec ofmq-main-sec-credits',
+    `第三段类名不符：${creditsSec.props?.className}`)
+  assert(creditsSec.props.children?.type?.name === 'Dashboard',
+    `第三段必须是积分面板，实际 ${creditsSec.props.children?.type?.name}`)
 
-  const dashTree = panes[1].props.children.type({})
+  const dashTree = creditsSec.props.children.type({})
   assert(findAll(dashTree, 'crh-root').length > 0, 'Dashboard 首帧必须画出根节点（数据未到也不能崩）')
   assert(findAll(dashTree, 'crh-root')[0].props.ref !== undefined, 'Dashboard 根节点必须带 ref 以供高度兜底')
 }
 
 {
   const tree = wbPanel({})
-  assert(tree.props?.className === 'ofmq-main-8788', `8788 面板容器类名不符：${tree.props?.className}`)
+  assert(tree.props?.className === 'ofmq-main-wb', `WB Proxy 面板容器类名不符：${tree.props?.className}`)
   const frameNode = tree.props.children
   assert(frameNode.type?.name === 'WbFrame', `8788 面板必须是 WbFrame，实际 ${frameNode.type?.name}`)
   const iframe = findAll(frameNode.type({}), 'crh-wbframe-el')

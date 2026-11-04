@@ -713,6 +713,9 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
           quotaKnown: true,
           // 标记来源：真实读取的额度必须压过用户手填的旧值。
           quotaSource: 'observed',
+          // 这次读数的时间戳。没有它，界面上的数字无法自证新鲜度，也就无法
+          // 区分「刚刚读到」和「三天前读到的旧值」——那正是「不实时」的来源。
+          quotaAt: at,
           quotaRemaining: total,
           quotaTotal: total,
           // 上游只给「还剩多少」，没给「总额多少」；不要把 used 伪造成 0。
@@ -728,6 +731,8 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
         upsertEndpoint(entry.provider, entry.model, {
           quotaKnown: false,
           quotaSource: 'unknown',
+          // 时间戳归零：这次明确读不到，界面必须显示「取不到」，不能沿用旧数字。
+          quotaAt: 0,
           lastError: redactSecrets(rows.find(row => row.error !== '')?.error ?? 'balance unavailable').slice(0, 120),
         })
       }
@@ -1668,6 +1673,10 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
     }
     try {
       if (req.method === 'GET' && (route === 'status' || route === '')) {
+        // 清单为空就后台补一次同步（不 await）：前端下一次 4 秒轮询即可看到接口。
+        ensureCatalog()
+        // 余额陈旧同样后台补读（不 await）：额度不能说「实时」却停在几小时前。
+        ensureBalances()
         return send(200, buildStatus())
       }
       if (req.method === 'GET' && route === 'endpoints') {
@@ -2021,6 +2030,8 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
           : (entry.quotaUsed ?? null),
         quotaTotalUnknown: entry.quotaTotalUnknown === true,
         quotaSource: observed ? 'observed' : (manualRow !== null ? 'manual' : 'unknown'),
+        /** 这条额度读到的时间（0 = 从未读到，或最近一次读取失败）。 */
+        quotaAt: Number(entry.quotaAt) || 0,
         blocked: (entry.blockedUntil ?? 0) > now,
         blockedUntil: entry.blockedUntil ?? 0,
         exhaustedAt: entry.exhaustedAt ?? 0,
@@ -2164,6 +2175,60 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
     if (providerAccounts.has(provider)) return true
     const snapshot = ledger.get().accounts ?? {}
     return Object.prototype.hasOwnProperty.call(snapshot, provider)
+  }
+
+  /**
+   * 「有哪些接口」必须开箱就有数。
+   *
+   * endpointIndex 只由 syncCatalog 填充，而引导同步可能还没跑完、或上次启动时
+   * 失败了——那时 status 会理直气壮地回 0 个接口，看起来像插件坏了。这里补一次
+   * 后台同步（in-flight 去重 + 60 秒节流），**不阻塞本次 status**：本次仍如实
+   * 返回当前清单，前端下一次轮询就能看到真实条数。
+   */
+  let catalogKickAt = 0
+  let catalogKicking = null
+  function ensureCatalog() {
+    if (endpointIndex.size > 0) return
+    if (catalogKicking !== null) return
+    const now = Date.now()
+    if (now - catalogKickAt < 60_000) return
+    catalogKickAt = now
+    catalogKicking = Promise.resolve()
+      .then(() => syncCatalog())
+      .catch((error) => {
+        logger.warn?.(`[ofm-quota] catalog auto-sync failed: ${error?.message ?? error}`)
+      })
+      .finally(() => { catalogKicking = null })
+  }
+
+  /**
+   * 惰性余额自愈：status 只读内存，而内存里的额度只有 bootstrap 与「刷新余额」
+   * 按钮会更新——于是面板很容易停在一排几小时前的数字上，还自称「实时」。
+   * 每次 status 扫一遍：有渠道的余额陈旧（超过 5 分钟）或从没读过，就后台补读
+   * 一次，不阻塞本次响应。60 秒节流 + in-flight 去重 + 单渠道 30 秒缓存三层
+   * 兜底，不会把上游打爆。
+   */
+  const BALANCE_STALE_MS = 5 * 60 * 1000
+  let balanceSweepAt = 0
+  let balanceSweeping = null
+  function ensureBalances() {
+    if (balanceSweeping !== null) return
+    if (ensureChannelBridge(connectionScope) === null) return
+    const now = Date.now()
+    if (now - balanceSweepAt < 60_000) return
+    const accounts = ledger.get().accounts ?? {}
+    const stale = [...providerAccounts.keys()].filter((provider) => {
+      const at = Number(accounts[provider]?.at) || 0
+      return at === 0 || now - at > BALANCE_STALE_MS
+    })
+    if (stale.length === 0) return
+    balanceSweepAt = now
+    balanceSweeping = Promise.resolve()
+      .then(() => refreshAllBalances(connectionScope, stale))
+      .catch((error) => {
+        logger.warn?.(`[ofm-quota] balance auto-refresh failed: ${error?.message ?? error}`)
+      })
+      .finally(() => { balanceSweeping = null })
   }
 
   function buildStatus() {
