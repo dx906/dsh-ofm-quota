@@ -300,7 +300,7 @@ There are two more ways to enter quota by hand:
 
 ### credits: the former dsh-credits-hub configuration
 
-The table above is **runtime settings** (stored in `settings.json`, editable while running). The keys below are different: they are **plugin loading configuration**, written under the `credits` sub-key of the `config` on the plugin's line in the profile's `cordis.patch.yml`. Their names are byte-for-byte those of the original dsh-credits-hub.
+The table above is **runtime settings** (stored in `settings.json`, editable while running). The keys below are different: they are **plugin loading configuration**, written under the `credits` sub-key of `config` in the `cordis.patch.yml` at the root of the plugin package, with names byte-for-byte those of the original dsh-credits-hub. To override without touching the package, add another entry keyed `id: ofm-quota` in the profile's patch layer.
 
 ```yaml
 - insert:

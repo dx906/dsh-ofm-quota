@@ -298,7 +298,7 @@ agent/request        → loop 重跑本 step → 读出 pending → 改写 provi
 
 ### credits：原 dsh-credits-hub 的配置
 
-上表是**运行期设置**（存在 `settings.json`，可热改）。下面这几个不一样：它们是**插件装载配置**，写在 profile 的 `cordis.patch.yml` 那一行 `config` 的 `credits` 子键里，键名与原 dsh-credits-hub 一字未改。
+上表是**运行期设置**（存在 `settings.json`，可热改）。下面这几个不一样：它们是**插件装载配置**，写在插件包根目录 `cordis.patch.yml` 的 `config.credits` 子键里（键名与原 dsh-credits-hub 一字未改）；不想动包的话，也可以在 profile 的 patch 层按 `id: ofm-quota` 再覆盖一条。
 
 ```yaml
 - insert:
