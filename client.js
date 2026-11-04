@@ -129,20 +129,19 @@ window.__ModuleLoader__.load({
 .ofmq-pane .crh-scroll { overflow:visible; padding:10px 8px 12px; gap:14px; }
 
 /* ── 左侧栏 main 面板 ───────────────────────────────────────────
-   主区整页：额度在上、积分在下，**两段都吃满可用高度**。
-   额度段吃掉自己需要的高度（最多 58%，超了自己滚），剩下的全给积分段。
-   分栏而不是整页滚：整页滚的话，额度一多就再也看不见顶部的合计。 */
+   主区整页，**一条滚动流**：接口额度在上，WB Proxy 账户与密钥在下。
+   不再分栏、不再各滚各的——两个滚动区外加两处都列着同一批渠道，
+   看上去就是两个功能被硬拼在一起。它们本来就是一件事：
+   上面是「这些渠道还剩多少」，下面是「这堆余额来自哪个账户、怎么领」。 */
 .ofmq-main { display:flex; flex-direction:column; height:100%; min-height:0;
-  overflow:hidden; }
-.ofmq-main-sec { display:flex; flex-direction:column; min-width:0; min-height:0; }
-.ofmq-main-sec-quota { flex:0 1 auto; max-height:58%; overflow-y:auto; overflow-x:hidden;
-  overscroll-behavior:contain; }
-.ofmq-main-sec-credits { flex:1 1 auto; overflow:hidden; }
-/* 积分段自己滚：把上面「改回流式高度」的规则在这一层收回来，否则内容会把整格撑破 */
-.ofmq-main-sec-credits .crh-root { height:100% !important; max-height:none !important;
-  overflow:hidden; }
-.ofmq-main-sec-credits .crh-scroll { overflow-y:auto; overflow-x:hidden;
-  overscroll-behavior:contain; padding:8px 10px 14px; gap:16px; }
+  overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; }
+.ofmq-main-sec { display:flex; flex-direction:column; min-width:0; }
+.ofmq-main-sec-quota { flex:0 0 auto; }
+.ofmq-main-sec-credits { flex:0 0 auto; }
+/* 积分半身的 .crh-root 原本是整页面板、自己滚；进了这条流就把滚动交回 .ofmq-main */
+.ofmq-main-sec-credits .crh-root { height:auto !important; max-height:none !important;
+  overflow:visible !important; }
+.ofmq-main-sec-credits .crh-scroll { overflow:visible; padding:0 10px 14px; gap:16px; }
 .ofmq-main-sep { flex:0 0 auto; height:1px; margin:0 12px;
   background:var(--dsw-alias-border-l1,rgba(255,255,255,.1)); }
 /* ── 两段共用一套卡片语言 ───────────────────────────────────────
@@ -819,11 +818,13 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 额度 + 积分的主面板：一屏两段，上面额度、下面积分。
+     * 额度 + 积分的主面板：**一条滚动流**，上半接口额度、下半 WB Proxy 账户与密钥。
      *
-     * 用户的原话是「接口额度和积分其实是一件事」，所以这里不再分段切换——那等于
-     * 把一件事重新切成两页。主区高度够，堆叠才有因果：先看还剩多少，再看这些
-     * 额度落在哪些账号里。
+     * 用户的原话是「接口额度和积分其实是一件事」，所以这里不分段切换。后来他又问
+     * 「额度与积分为什么又是拆开的，接口额度中的接口就是 Our Free Model 渠道账号中
+     * 的接口」——同一批渠道被两段各画了一遍，看上去自然是两个功能。现在渠道只画
+     * 一次（上面那半），下面那半只回答「这些余额来自哪个账户、怎么领」，两段共用
+     * 一个滚动条，中间只隔一条细线。
      */
     function QuotaMainPanel() {
       return createElement('div', { className: 'ofmq-main' },
@@ -1041,10 +1042,6 @@ window.__ModuleLoader__.load({
       return ''
     }
 
-    function isExpired(ms) {
-      const at = Number(ms)
-      return Number.isFinite(at) && at > 0 && at <= Date.now()
-    }
 
     // 同一个权益包常被上游拆成好几条发下来，按名字合并后金额才读得懂。
     function mergePacks(list, nameOf, valueOf) {
@@ -1243,90 +1240,6 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function OfmProvider(props) {
-      const provider = props.provider
-      const rows = Array.isArray(provider.rows) ? provider.rows : []
-      // 一个渠道常挂 2-3 个账号，全展开会把整页顶出屏幕；默认只看第一个，其余按需展开。
-      const [open, setOpen] = useState(false)
-      const shown = open ? rows : rows.slice(0, 1)
-      const hidden = rows.length - shown.length
-      return h(
-        'div',
-        { className: 'crh-prov' },
-        h(
-          'div',
-          { className: 'crh-prov-head' },
-          h('span', null, provider.provider),
-          h('span', { className: 'crh-dim' }, `${fmt(provider.total)} ${provider.unit}`),
-          provider.ok ? null : h('span', { className: 'crh-badge off' }, t('查询失败', 'failed')),
-          provider.at
-            ? h(
-                'span',
-                { className: `crh-dim${freshClass(provider.at)}`, title: t('渠道台账的采集时间', 'ledger time') },
-                when(provider.at),
-              )
-            : null,
-          rows.length > 1
-            ? h(
-                'button',
-                { type: 'button', className: 'crh-more', onClick: () => setOpen(!open) },
-                open ? t('收起', 'less') : t(`+${rows.length - 1} 个账号`, `+${rows.length - 1}`),
-              )
-            : null,
-        ),
-        rows.length === 0
-          ? h('div', { className: 'crh-empty' }, t('没有可用的余额记录', 'no balance row'))
-          : shown.map((row, index) => {
-              const dead = isExpired(row.expiresAt)
-              return h(
-                'div',
-                { className: `crh-row flat${dead ? ' expired' : ''}`, key: `${row.accountId}-${index}` },
-                h(
-                  'div',
-                  { className: 'crh-row-title' },
-                  h('span', { className: 'crh-name' }, row.nickname),
-                  row.enabled ? null : h('span', { className: 'crh-badge off' }, t('停用', 'disabled')),
-                  dead
-                    ? h('span', { className: 'crh-badge off' }, t('已过期', 'expired'))
-                    : row.refreshable
-                      ? h('span', { className: 'crh-badge' }, t('可刷新', 'refreshable'))
-                      : null,
-                  row.expiresAt
-                    ? h(
-                        'span',
-                        { className: `crh-dim${dead ? ' stale-old' : ''}` },
-                        (dead ? t('已于 ', 'expired ') : t('到期 ', 'exp ')) + when(row.expiresAt),
-                      )
-                    : null,
-                ),
-                h(
-                  'div',
-                  { className: 'crh-num' },
-                  h('span', { className: 'crh-big' }, fmt(row.remaining)),
-                  h('span', { className: 'crh-dim' }, `/ ${fmt(row.total)} ${row.unit}`),
-                ),
-                h(
-                  'div',
-                  { className: 'crh-bar' },
-                  h('i', { className: tone(row.remaining, row.total), style: { width: `${pct(row.remaining, row.total)}%` } }),
-                ),
-                row.error ? h('div', { className: 'crh-err' }, row.error) : null,
-                h(Chips, {
-                  items: mergePacks(
-                    row.packages,
-                    (pack) => pack.name || t('额度', 'quota'),
-                    (pack) => pack.remaining,
-                  ).map((pack) => ({
-                    name: pack.name,
-                    value: fmt(pack.value),
-                    title: t(`同名额度合计 ${fmt(pack.value)}`, `sum ${fmt(pack.value)}`),
-                  })),
-                  limit: 3,
-                }),
-              )
-            }),
-      )
-    }
 
     /** DSH 里真正在用的提供商（profile 声明的那几个，如 qianwen）。 */
     function LlmProvider(props) {
@@ -1510,7 +1423,6 @@ window.__ModuleLoader__.load({
       const ofm = data && data.ofm
       const providers = data && data.providers
       const wbAccounts = (wb && wb.accounts) || []
-      const ofmProviders = (ofm && ofm.providers) || []
       const ofmPending = (ofm && ofm.pending) || []
       const checkin = ofm && ofm.checkin
       const providerItems = (providers && providers.items) || []
@@ -1584,35 +1496,40 @@ window.__ModuleLoader__.load({
                 : wbAccounts.map((account) => h(WbAccount, { key: account.uid, account, gain: gains[account.uid] })),
             ),
           ),
-          h(
-            'div',
-            { className: 'crh-sec' },
-            h(
-              'div',
-              { className: 'crh-sec-head' },
-              t('Our Free Model 渠道账号', 'Our Free Model channels'),
-              h('span', { className: 'pill' }, `${ofmProviders.length} ${t('渠道', 'channels')}`),
-              checkin && checkin.lastDate
-                ? h('span', { className: 'pill' }, t(`自动签到 ${checkin.lastDate}`, `auto ${checkin.lastDate}`))
-                : null,
-            ),
-            h(
-              'div',
-              { className: 'crh-sec-body' },
-              ofm && ofm.ok === false ? h('div', { className: 'crh-err' }, ofm.error || t('读取失败', 'read failed')) : null,
-              ofmProviders.length === 0
-                ? h('div', { className: 'crh-empty' }, t('没有渠道台账', 'no channel ledger'))
-                : ofmProviders.map((provider) => h(OfmProvider, { key: provider.provider, provider })),
-              ofmPending.length > 0
-                ? h(
-                    'div',
-                    { className: 'crh-chips' },
-                    ofmPending.map((item) => h('span', { className: 'crh-chip', key: item.accountId }, `${item.provider} · ${item.nickname}`)),
-                  )
-                : null,
-              checkin && checkin.lastResult ? h('div', { className: 'crh-dim' }, checkin.lastResult) : null,
-            ),
-          ),
+          // 这里**不再列渠道**。「接口额度」那张表里的每个渠道就是这里的每个
+          // Our Free Model 渠道账号——同一份余额被两处各画一遍，读的人自然要问
+          // 「为什么额度与积分是拆开的」。所以这一段只留签到状态，渠道与余额
+          // 归上方的接口额度表（一渠道一张卡，账号明细在卡里展开）。
+          checkin !== null || ofmPending.length > 0 || (ofm && ofm.ok === false)
+            ? h(
+                'div',
+                { className: 'crh-sec' },
+                h(
+                  'div',
+                  { className: 'crh-sec-head' },
+                  t('Our Free Model 签到', 'Our Free Model check-in'),
+                  checkin && checkin.lastDate
+                    ? h('span', { className: 'pill' }, t(`自动签到 ${checkin.lastDate}`, `auto ${checkin.lastDate}`))
+                    : null,
+                  ofmPending.length > 0
+                    ? h('span', { className: 'pill' }, t(`等待登录 ${ofmPending.length}`, `${ofmPending.length} pending`))
+                    : null,
+                ),
+                h(
+                  'div',
+                  { className: 'crh-sec-body' },
+                  ofm && ofm.ok === false ? h('div', { className: 'crh-err' }, ofm.error || t('读取失败', 'read failed')) : null,
+                  ofmPending.length > 0
+                    ? h(
+                        'div',
+                        { className: 'crh-chips' },
+                        ofmPending.map((item) => h('span', { className: 'crh-chip', key: item.accountId }, `${item.provider} · ${item.nickname}`)),
+                      )
+                    : null,
+                  checkin && checkin.lastResult ? h('div', { className: 'crh-dim' }, checkin.lastResult) : null,
+                ),
+              )
+            : null,
           h(
             'div',
             { className: 'crh-sec' },
