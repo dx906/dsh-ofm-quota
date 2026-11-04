@@ -313,6 +313,17 @@ function createSettingsDefaults() {
     windowHours: 24,
     /** 每个接口的手动额度（读不到真实余额时的兜底）。 */
     manualQuota: {},
+    /**
+     * 余额预警阈值（百分比）。任一渠道账号「剩余 / 总额」低于它就在面板顶部提示。
+     *
+     * `0` = 关闭。默认 20 是保守值：上游给的总额常常是套餐上限，剩 20% 时还够
+     * 正常跑一阵，不至于一惊一乍。
+     *
+     * 注意它**只对能读到 total 的账号生效**。渠道包多数只回「剩余」不回「总额」，
+     * 那时没有分母，本插件不会替你编一个百分比出来（ChannelCard 里同一原则：
+     * 余额未知就不画进度条）。
+     */
+    warnBelowPct: 20,
   }
 }
 
@@ -1834,6 +1845,10 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
     if (Number.isFinite(body.windowHours) && body.windowHours >= 1) {
       patch.windowHours = Math.min(Number(body.windowHours), 24 * 30)
     }
+    // 0 是「关掉预警」的合法表达，必须放行；上界 100 防止写出永远触发的阈值。
+    if (Number.isFinite(body.warnBelowPct) && body.warnBelowPct >= 0 && body.warnBelowPct <= 100) {
+      patch.warnBelowPct = Math.round(Number(body.warnBelowPct))
+    }
     // 显式 null / false 是「关掉官方兜底」的唯一表达方式，必须放行：否则一旦
     // 设过（哪怕是通过旧版本的默认值）就再也关不掉——旧值会一直留在盘上生效。
     // 早期实现只处理非空对象，导致 officialFallback 事实上无法关闭。
@@ -2174,6 +2189,8 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
       maxSwitchesPerStep: currentSettings.maxSwitchesPerStep ?? 0,
       cooldownMs: currentSettings.cooldownMs ?? 0,
       windowHours: currentSettings.windowHours ?? 24,
+      /** 余额预警阈值（百分比，0 = 关闭）。前端按它决定是否在顶部提示。 */
+      warnBelowPct: currentSettings.warnBelowPct ?? 20,
       officialFallback: currentSettings.officialFallback ?? null,
       catalogSyncedAt: state.catalogSyncedAt ?? 0,
       tokenLedgerAt: state.tokenLedgerAt ?? 0,

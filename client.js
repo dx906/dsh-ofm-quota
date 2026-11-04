@@ -83,6 +83,13 @@ window.__ModuleLoader__.load({
 .ofmq-bar-fill.gone { background:var(--dsw-alias-state-error-primary,#e05252); }
 .ofmq-empty { padding:16px 8px; text-align:center; font-size:12px; opacity:.6; line-height:1.7; }
 .ofmq-section { font-size:11px; opacity:.6; padding:6px 2px 0; letter-spacing:.02em; }
+/* 余额预警：一条顶在最上面的窄带，不抢余额卡片的注意力，但躲不开。 */
+.ofmq-warn { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px;
+  padding:6px 10px; border-radius:8px; font-size:11px; line-height:1.4;
+  border:.5px solid color-mix(in srgb, var(--dsw-alias-warning,#e0a030) 55%, transparent);
+  background:color-mix(in srgb, var(--dsw-alias-warning,#e0a030) 14%, transparent);
+  color:var(--dsw-alias-warning,#e0a030); font-variant-numeric:tabular-nums; }
+.ofmq-warn-tag { font-weight:600; }
 /* 逐日柱状：条高按当窗口峰值归一，最小 3% 保证「有 0 之外的极小值」也看得见。 */
 .ofmq-spark { display:flex; align-items:flex-end; gap:2px; height:46px; padding:2px 2px 0; }
 .ofmq-spark-bar { flex:1 1 0; display:flex; align-items:flex-end; height:100%; min-width:0; }
@@ -503,6 +510,34 @@ window.__ModuleLoader__.load({
         ? createElement('div', { className: 'ofmq-empty' }, t('读取中…', 'loading…'))
         : createElement('div', null, channelList, modelList)
 
+      // 余额预警：只有「剩余」和「总额」都在的账号才算比例。渠道包多数只回剩余
+      // 不回总额，那时没有分母——宁可不提醒，也不拿假百分比吓人。
+      const warnPct = Number(status?.warnBelowPct) || 0
+      const lowList = []
+      if (warnPct > 0 && Array.isArray(status?.channels)) {
+        for (const card of status.channels) {
+          if (card.official === true || card.enabled === false) continue
+          for (const row of Array.isArray(card.rows) ? card.rows : []) {
+            if (typeof row.remaining !== 'number') continue
+            if (typeof row.total !== 'number' || row.total <= 0) continue
+            const ratio = (row.remaining / row.total) * 100
+            if (ratio >= warnPct) continue
+            lowList.push({
+              provider: `${card.provider}:${row.accountId ?? ''}`,
+              name: card.displayName || card.provider,
+              ratio,
+            })
+          }
+        }
+      }
+      const warn = lowList.length === 0 ? null : createElement('div', { className: 'ofmq-warn' },
+        createElement('span', { className: 'ofmq-warn-tag' },
+          t(`余额低于 ${warnPct}%`, `below ${warnPct}%`)),
+        lowList.slice(0, 3).map(item => createElement('span', { key: item.provider },
+          `${item.name} ${Math.round(item.ratio)}%`)),
+        lowList.length > 3 ? createElement('span', null, `+${lowList.length - 3}`) : null,
+      )
+
       // 逐日趋势：status.daily 是 host 每次同步 token-ledger 时按天求和算好的。
       // 没有数据整段不出现，不占位置。柱状而不是折线——右侧栏宽度画折线看不出拐点。
       const daily = Array.isArray(status?.daily) ? status.daily : []
@@ -525,6 +560,58 @@ window.__ModuleLoader__.load({
           createElement('span', null, peak > 0 ? `${t('峰值', 'peak')} ${formatNumber(peak)}` : ''),
           createElement('span', null, daily[daily.length - 1].day)),
       )
+
+      // 同模型跨渠道对比：同一 model 挂在多个 provider 上时，把「为什么切到这一条」
+      // 摊开给用户看。排序与自动兜底同一套判据：先看是否冷却，再看可用户额比例，
+      // 最后看近期失败率。★ 标的是「此刻该走的那条」。
+      const compare = (() => {
+        const all = Array.isArray(status?.endpoints) ? status.endpoints : []
+        const map = new Map()
+        for (const row of all) {
+          const model = String(row.model ?? '')
+          if (model === '') continue
+          const list = map.get(model) ?? []
+          list.push(row)
+          map.set(model, list)
+        }
+        const ratioOf = row => (row.quotaKnown ? row.quotaRemaining / Math.max(1, row.quotaTotal) : -1)
+        const failOf = row => (row.calls > 0 ? row.failed / row.calls : 0)
+        const groups = [...map.entries()]
+          .filter(([, list]) => list.length > 1)
+          .map(([model, list]) => ({
+            model,
+            rows: list.slice().sort((a, b) => {
+              if (a.blocked !== b.blocked) return a.blocked ? 1 : -1
+              const ka = ratioOf(a)
+              const kb = ratioOf(b)
+              if (ka !== kb) return kb - ka
+              return failOf(a) - failOf(b)
+            }),
+          }))
+          .sort((a, b) => b.rows.length - a.rows.length)
+        return groups.length === 0 ? null : createElement('div', null,
+          createElement('div', { className: 'ofmq-section' },
+            t('同模型跨渠道对比', 'same model across channels')),
+          groups.slice(0, 6).map(group => createElement('div', { key: group.model, className: 'ofmq-row' },
+            createElement('div', { className: 'ofmq-line1' },
+              createElement('span', { className: 'ofmq-model' }, group.model),
+              createElement('span', { className: 'ofmq-lane' },
+                `${group.rows.length} ${t('条车道', 'lanes')}`)),
+            group.rows.map((row, index) => createElement('div', {
+              key: row.key ?? `${row.provider}:${index}`,
+              className: 'ofmq-kv',
+            },
+              createElement('span', { className: 'ofmq-prov' },
+                `${index === 0 && !row.blocked ? '★ ' : '· '}${row.provider}`),
+              createElement('span', null,
+                row.blocked
+                  ? t('冷却中', 'cooling')
+                  : row.quotaKnown
+                    ? `${formatNumber(row.quotaRemaining)} / ${formatNumber(row.quotaTotal)}`
+                    : `${formatNumber(row.calls)} ${t('次', 'calls')}`)),
+          ))),
+        )
+      })()
 
       const recent = Array.isArray(status?.switches) && status.switches.length > 0
         ? createElement('div', null,
@@ -554,6 +641,7 @@ window.__ModuleLoader__.load({
         notice !== '' ? createElement('div', { className: 'ofmq-kv' }, createElement('span', null, notice)) : null,
         body,
         error !== '' && status !== null ? createElement('div', { className: 'ofmq-err' }, error) : null,
+        warn,
         trend,
         recent,
         failures,
