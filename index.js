@@ -967,6 +967,14 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
     for (const [provider, bucket] of grouped) providerAccounts.set(provider, bucket)
 
     if (catalog !== null) ledger.update({ catalogSyncedAt: Date.now() })
+    // 清单同步完，再让每个能自述的源核一遍：谁提供了哪些接口，就以谁为准。
+    // 放在这里而不是独立定时器里，是因为它必须发生在「索引刚被补齐」之后。
+    let reconcile = null
+    try {
+      reconcile = await reconcileEndpoints()
+    } catch (error) {
+      reconcile = { at: Date.now(), probes: [], removed: [], reason: messageOf(error) }
+    }
     return {
       ok: catalog !== null,
       ...(catalog === null ? { reason: 'our-free-model/catalog.json 不存在（Our Free Model 未启动过）' } : {}),
@@ -975,7 +983,103 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
       removed,
       channelAccounts,
       ledger: imported,
+      reconcile,
     }
+  }
+
+  /* ── 按来源核对接口清单：谁提供了哪些接口，就以谁为准 ────────── */
+
+  /**
+   * 每个「接口来源」回答「我现在提供哪些接口」的地址。
+   *
+   * 为什么需要这层：syncCatalog 的差集只能删 `source === 'our-free-model'` 的
+   * 条目，其余来源（真实调用观察出来的）一旦上游把模型下线，就会永久留在清单
+   * 上——面板上的「接口」于是越来越像历史累计表，而不是「现在能用什么」。
+   *
+   * 只登记**有权威清单**的来源：WB Proxy 的 OpenAI 兼容端点 `/v1/models`
+   * （本机 8788，无鉴权，实测 200）。Our Free Model 由 syncCatalog 用
+   * catalog.json 单独处理。其余 provider 前缀在本机没有任何清单可查
+   * （`channel-pack/state.json` 只有账号，没有模型），因此**一律不删**，
+   * 只在状态里标 unverified——「查不到」不等于「不存在」。
+   */
+  const SOURCE_PROBES = Object.freeze({
+    'wb-proxy': 'http://127.0.0.1:8788/v1',
+    'wb-proxy-vision': 'http://127.0.0.1:8788/v1',
+  })
+
+  /** 拉一个来源的 `/v1/models`，返回它声明的 model id 集合。失败即 ok:false。 */
+  async function fetchModelIds(baseUrl, timeoutMs = 2500) {
+    if (typeof globalThis.fetch !== 'function') return { ok: false, reason: 'no global fetch' }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const res = await globalThis.fetch(`${baseUrl}/models`, {
+        signal: controller.signal,
+        headers: { accept: 'application/json' },
+      })
+      if (res.ok !== true) return { ok: false, reason: `HTTP ${res.status}` }
+      const body = await res.json()
+      const ids = new Set()
+      for (const item of Array.isArray(body?.data) ? body.data : []) {
+        const id = typeof item?.id === 'string' ? item.id.trim() : ''
+        if (id !== '') ids.add(id)
+      }
+      // 空清单视为探测失败：一个声称「什么接口都不提供」的来源，多半是
+      // 网关还没就绪，而不是真的清空了。按失败处理才不会被当成删除依据。
+      if (ids.size === 0) return { ok: false, reason: 'empty model list' }
+      return { ok: true, ids }
+    } catch (error) {
+      return { ok: false, reason: messageOf(error) }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /**
+   * 用各来源的自述清单核对一遍索引，删掉「来源说它已经不提供」的条目。
+   *
+   * 两条自我保护：① 探测失败（连不上、非 200、空清单）就整批跳过该来源；
+   * ② 只动该 provider 名下的条目，别的来源一概不碰。
+   */
+  async function reconcileEndpoints() {
+    const cache = new Map()
+    const probes = []
+    for (const [provider, baseUrl] of Object.entries(SOURCE_PROBES)) {
+      let got = cache.get(baseUrl)
+      if (got === undefined) {
+        got = await fetchModelIds(baseUrl)
+        cache.set(baseUrl, got)
+      }
+      probes.push({
+        provider,
+        baseUrl,
+        ok: got.ok === true,
+        count: got.ok === true ? got.ids.size : 0,
+        reason: got.ok === true ? '' : got.reason,
+        ids: got.ok === true ? got.ids : null,
+      })
+    }
+    const liveByProvider = new Map()
+    for (const probe of probes) if (probe.ok) liveByProvider.set(probe.provider, probe.ids)
+
+    const removed = []
+    for (const [key, entry] of endpointIndex) {
+      const ids = liveByProvider.get(entry.provider)
+      if (ids === null || ids === undefined) continue
+      if (ids.has(entry.model)) continue
+      endpointIndex.delete(key)
+      removed.push(key)
+    }
+    if (removed.length > 0) {
+      logger.info?.(`[ofm-quota] source reconcile pruned ${removed.length} endpoint(s): ${removed.slice(0, 5).join(', ')}`)
+    }
+    const report = {
+      at: Date.now(),
+      probes: probes.map(({ ids, ...rest }) => rest),
+      removed,
+    }
+    ledger.update({ reconcile: report })
+    return report
   }
 
   /**
@@ -2287,6 +2391,12 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
       officialFallback: currentSettings.officialFallback ?? null,
       catalogSyncedAt: state.catalogSyncedAt ?? 0,
       tokenLedgerAt: state.tokenLedgerAt ?? 0,
+      /**
+       * 最近一次「按来源核对清单」的结果：每个源报了多少接口、有没有探到、
+       * 因此删了几条。`probes[].ok === false` 表示这个源没探到——它的条目
+       * 一条都没动，前端要如实说「无法核对」而不是「已核对」。
+       */
+      reconcile: state.reconcile ?? null,
       /** 逐日用量（最多 14 天），给侧栏画趋势用。 */
       daily: Array.isArray(state.daily) ? state.daily : [],
       /** 卡片的主视图：每个已登录渠道账号一行余额。见 buildChannelCards。 */

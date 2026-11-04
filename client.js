@@ -67,10 +67,11 @@ window.__ModuleLoader__.load({
 .ofmq-sum { display:flex; gap:6px; flex-wrap:wrap; padding:0; }
 .ofmq-sum span { font-size:11px; opacity:.72; }
 .ofmq-list { display:flex; flex-direction:column; gap:4px; }
+/* 卡片行是读数，不是按钮：不加 hover 底色、不加过渡。上一版给每一行都挂了
+   :hover 背景，鼠标扫过整列时一片片亮起来，暗示"点一下能进详情"——点下去
+   什么都不会发生。悬停反馈只给真的有动作的东西（.ofmq-btn / .ofmq-fold-head）。 */
 .ofmq-row { display:flex; flex-direction:column; gap:3px; padding:6px 8px; border-radius:8px;
-  border:1px solid var(--dsw-alias-border-l1,rgba(255,255,255,.10));
-  transition:background 150ms ease; }
-.ofmq-row:hover { background:color-mix(in srgb, currentColor 5%, transparent); }
+  border:1px solid var(--dsw-alias-border-l1,rgba(255,255,255,.10)); }
 .ofmq-row-blocked { border-color:color-mix(in srgb, var(--dsw-alias-state-warn-primary,#e0a030) 45%, transparent); }
 .ofmq-row-exhausted { border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary,#e05252) 45%, transparent); }
 /* 官方计费路由：压暗 + 虚线边，与免费车道一眼可分（它不是一条可用车道，
@@ -78,7 +79,9 @@ window.__ModuleLoader__.load({
 .ofmq-row-official { opacity:.62; border-style:dashed; }
 .ofmq-row-official .ofmq-lane { opacity:.85;
   border-color:color-mix(in srgb, var(--dsw-alias-state-warn-primary,#e0a030) 50%, transparent); }
-.ofmq-line1 { display:flex; align-items:baseline; gap:6px; }
+/* 车道胶囊是带描边的盒子，baseline 对齐会把它往下拽一格；统一按中线对齐，
+   模型名与车道号看起来才在同一条水平线上。 */
+.ofmq-line1 { display:flex; align-items:center; gap:6px; }
 .ofmq-model { font-weight:600; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
 .ofmq-lane { font-size:10px; padding:0 5px; border-radius:4px; opacity:.75;
   border:1px solid var(--dsw-alias-border-l1,rgba(255,255,255,.12)); }
@@ -91,7 +94,9 @@ window.__ModuleLoader__.load({
 .ofmq-amount small { font-size:var(--ofmq-fs-meta,11px); font-weight:500; opacity:.68; }
 .ofmq-amount small.zero { color:var(--dsw-alias-state-error-primary,#e05252); opacity:1; }
 .ofmq-amount-na { font-size:var(--ofmq-fs-meta,11px); font-weight:500; opacity:.55; }
-.ofmq-prov { font-family:var(--dsw-font-mono,ui-monospace); font-size:10.5px; }
+/* 11px：先前 10.5px 是半像素字号，在 Windows 的 96/120/144 dpi 下都会被
+   亚像素舍入，同一段等宽文字在不同缩放下粗细不一。 */
+.ofmq-prov { font-family:var(--dsw-font-mono,ui-monospace); font-size:11px; }
 .ofmq-bar { flex:1; height:4px; border-radius:999px; overflow:hidden;
   background:color-mix(in srgb, currentColor 12%, transparent); }
 .ofmq-bar-fill { height:100%; border-radius:999px; transition:width 240ms ease;
@@ -100,8 +105,11 @@ window.__ModuleLoader__.load({
 .ofmq-bar-fill.gone { background:var(--dsw-alias-state-error-primary,#e05252); }
 .ofmq-empty { padding:16px 8px; text-align:center; font-size:12px; opacity:.6; line-height:1.7; }
 .ofmq-section { font-size:11px; opacity:.6; padding:6px 2px 0; letter-spacing:.02em; }
-/* 数据新鲜度：额度必须能自证「什么时候读到的」，否则「实时」只是口号 */
-.ofmq-fresh { display:flex; flex-wrap:wrap; gap:2px 14px; padding:0;
+/* 数据新鲜度：额度必须能自证「什么时候读到的」，否则「实时」只是口号。
+   恒为两条（清单时间 / 余额时间），所以用两列定宽网格；flex-wrap 会让它
+   有时 1 行有时 2 行，下面所有内容跟着上下跳。 */
+.ofmq-fresh { display:grid; grid-template-columns:max-content max-content;
+  justify-content:start; gap:2px 14px; padding:0;
   font-size:var(--ofmq-fs-meta,11px); opacity:.62; font-variant-numeric:tabular-nums; }
 .ofmq-fresh-stale { color:var(--dsw-alias-state-warn-primary,#e0a030); opacity:1; }
 /* 余额预警：一条顶在最上面的窄带，不抢余额卡片的注意力，但躲不开。 */
@@ -176,6 +184,9 @@ window.__ModuleLoader__.load({
   color:var(--dsw-alias-label-secondary); font-variant-numeric:tabular-nums; }
 .ofmq-total-meta { font-size:var(--ofmq-fs-meta,11px); opacity:.62;
   font-variant-numeric:tabular-nums; }
+/* 来源核对结果：谁回答了「提供了哪些接口」，这一轮又清掉了几条。 */
+.ofmq-total-note { font-size:var(--ofmq-fs-meta,11px); opacity:.55;
+  font-variant-numeric:tabular-nums; }
 
 /* ── 按来源分组的标题 ────────────────────────────────────────── */
 .ofmq-group { display:flex; flex-direction:column; gap:var(--ofmq-card,8px); min-width:0; }
@@ -210,11 +221,16 @@ window.__ModuleLoader__.load({
 .ofmq-block { display:flex; flex-direction:column; gap:6px; min-width:0; }
 .ofmq-sub { font-size:var(--ofmq-fs-meta,11px); font-weight:600; opacity:.66;
   padding:0; }
-.ofmq-search { width:100%; text-align:left; padding:4px 8px; }
+/* 搜索框借了 .ofmq-btn 的描边与内边距，但它是输入框：光标必须是 I 型，
+   悬停也不给按钮底色——否则「点一下会执行什么」是假承诺。 */
+.ofmq-search { width:100%; text-align:left; padding:4px 8px; cursor:text; }
+.ofmq-search:hover { background:transparent; }
 
-/* WB Proxy 看板：整页 iframe，不再固定 720px 上限，撑满剩下的高度 */
+/* WB Proxy 看板：整页 iframe，撑满剩下的高度。
+   它是独立一页（不在 .ofmq-main 里），左右留白与顶部间距得自己给——否则
+   iframe 紧贴侧栏边框，和隔壁「额度与积分」页的左边缘对不齐。 */
 .ofmq-main-wb { flex:1 1 auto; display:flex; flex-direction:column; height:100%;
-  min-height:0; }
+  min-height:0; box-sizing:border-box; padding:14px var(--ofmq-gutter,14px) 12px; }
 .ofmq-main-wb .crh-wbframe { flex:1 1 auto; min-height:0; gap:0; }
 .ofmq-main-wb .crh-wbframe-el { flex:1 1 0; height:auto; min-height:0;
   border:0; border-radius:0; }
@@ -661,6 +677,31 @@ window.__ModuleLoader__.load({
       const ofmRemain = asNum(credits.totals?.ofm)
       if (wbRemain !== null && wbRemain > 0) totalSources.push(`WB Proxy ${formatNumber(wbRemain)}`)
       if (ofmRemain !== null && ofmRemain > 0) totalSources.push(`OFM ${formatNumber(ofmRemain)}`)
+      // 本次「按来源核对清单」的结果：每个源自报提供了多少个接口、删掉了几条。
+      // 探测失败的源必须如实写「未核对」——删了 0 条不等于整张表都对过了。
+      const reconcile = status?.reconcile ?? null
+      const probes = Array.isArray(reconcile?.probes) ? reconcile.probes : []
+      const verified = []
+      const seenBase = new Set()
+      for (const probe of probes) {
+        if (probe?.ok !== true) continue
+        const base = String(probe.baseUrl ?? probe.provider ?? '')
+        if (seenBase.has(base)) continue
+        seenBase.add(base)
+        verified.push(`${probe.provider} ${Number(probe.count) || 0}`)
+      }
+      const unverified = probes.filter(probe => probe?.ok !== true)
+        .map(probe => String(probe?.provider ?? '?'))
+      const removedCount = Array.isArray(reconcile?.removed) ? reconcile.removed.length : 0
+      const sourceNote = reconcile === null
+        ? null
+        : createElement('div', { className: 'ofmq-total-note' },
+            verified.length === 0
+              ? t('来源清单没探到，本次没有清理任何接口', 'source lists unreachable — nothing pruned')
+              : `${t('按来源核对', 'verified')} ${verified.join(' · ')}`
+                + (removedCount > 0 ? ` · ${t('清理', 'pruned')} ${removedCount}` : '')
+                + (unverified.length > 0 ? ` · ${unverified.join('/')} ${t('未核对', 'unverified')}` : ''),
+          )
       const totalCard = createElement('div', { className: 'ofmq-total' },
         createElement('div', { className: 'ofmq-total-label' }, t('总额度', 'total available')),
         createElement('div', { className: 'ofmq-total-num' },
@@ -673,6 +714,7 @@ window.__ModuleLoader__.load({
           `${channelCards.length} ${t('个渠道', 'channels')} · ${kpiData.endpoints} ${t('条接口', 'endpoints')}`
           + ` · ${t('今日', 'today')} ${formatNumber(kpiData.todayRequests)}`,
         ),
+        sourceNote,
       )
 
       // 一个来源一组：WB Proxy 账户 / Our Free Model 渠道 / 已填入的提供商密钥。

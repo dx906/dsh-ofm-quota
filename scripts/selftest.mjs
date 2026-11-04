@@ -1,7 +1,7 @@
 /**
  * 离线自检：不启动宿主，直接在一个假 ctx 上跑 index.js 的运行时。
  *
- * 覆盖 17 组（编号见文件内的 `── N.` 注释）：
+ * 覆盖 18 组（编号见文件内的 `── N.` 注释）：
  *   1. `llm/stream` 旁听 usage、流原样透传
  *   2. 同名备用接口优先 / `-free` 归一 / 官方路由排除
  *   3. 官方兜底默认关闭（null）/ 显式开启 / 必须能再关掉
@@ -19,6 +19,7 @@
  *  15. 凭据脱敏与危险键
  *  16. 契约审计三条（顺序 / 二次 next / 未 inject 抛错）
  *  17. 死代码审计四条（账号累加 / 解除冷却 / 失败回写 / reset）
+ *  18. 按来源核对清单（自述清单差集删除 / 探测失败不删 / 空清单不删）
  *
  * 跑法：node scripts/selftest.mjs（或 pnpm test:host）
  */
@@ -1107,6 +1108,85 @@ async function main() {
     assert.ok(afterReset !== undefined, '/reset 不该把接口清单本身清掉')
     assert.equal(afterReset.quotaKnown, false, '/reset 后额度必须变为未知')
     assert.equal(afterReset.blocked, false, '/reset 后冷却必须清除')
+  }
+
+  // #region hidden ── 18. 按来源核对清单：来源说不提供就删，探不到就一条不动 ──
+  {
+    const realFetch = globalThis.fetch
+    const probeHome = path.join(tmpHome, 'probe-home')
+    fs.mkdirSync(path.join(probeHome, 'our-free-model'), { recursive: true })
+    fs.mkdirSync(path.join(probeHome, 'channel-pack'), { recursive: true })
+    fs.writeFileSync(path.join(probeHome, 'our-free-model', 'catalog.json'),
+      JSON.stringify({ version: 1, at: Date.now(), entries: [], sealIds: [], kiloRows: [] }))
+    process.env.DSH_HOME = probeHome
+
+    /** 造一个 /v1/models 的替身；ids 为 null 表示打不通。 */
+    const makeProbe = ids => {
+      const calls = []
+      const fetchStub = async url => {
+        calls.push(url)
+        if (ids === null) return { ok: false, status: 500, async json() { return {} } }
+        return { ok: true, status: 200, async json() { return { data: ids.map(id => ({ id })) } } }
+      }
+      return { calls, fetchStub }
+    }
+
+    try {
+      // 18a. 来源自述里没有的接口必须删掉；别的来源一条都不许动。
+      {
+        const { calls, fetchStub } = makeProbe(['keep-model'])
+        globalThis.fetch = fetchStub
+        const holder = createFakeCtx()
+        const inst = plugin.apply(holder.ctx, {})
+        inst.runtime.upsertEndpoint('wb-proxy', 'keep-model', { lane: 'channel' })
+        inst.runtime.upsertEndpoint('wb-proxy', 'drop-model', { lane: 'channel' })
+        inst.runtime.upsertEndpoint('trae', 'keep', { lane: 'channel' })
+        const report = await inst.runtime.syncCatalog()
+        const keys = inst.runtime.buildEndpointRows().map(row => row.key)
+        assert.ok(!keys.includes('wb-proxy/drop-model'),
+          `来源已不提供的接口必须删除（实际 ${JSON.stringify(keys)}）`)
+        assert.ok(keys.includes('wb-proxy/keep-model'), '来源仍提供的接口不得删除')
+        assert.ok(keys.includes('trae/keep'), '别的来源不得被这条规则误伤')
+        assert.deepEqual(report.reconcile.removed, ['wb-proxy/drop-model'])
+        assert.equal(report.reconcile.probes.length, 2, 'wb-proxy 与 wb-proxy-vision 各自登记一条自述')
+        assert.equal(calls.length, 1, '共用同一个 baseUrl 的来源只探测一次')
+        assert.equal(inst.runtime.buildStatus().reconcile.removed.length, 1,
+          'status 必须暴露最近一次核对结果，否则界面没法如实说清理了谁')
+      }
+
+      // 18b. 来源没探到（HTTP 500）就整批跳过：宁可留着，也不据猜删除。
+      {
+        const { fetchStub } = makeProbe(null)
+        globalThis.fetch = fetchStub
+        const holder = createFakeCtx()
+        const inst = plugin.apply(holder.ctx, {})
+        inst.runtime.upsertEndpoint('wb-proxy', 'keep-model', { lane: 'channel' })
+        const report = await inst.runtime.syncCatalog()
+        const keys = inst.runtime.buildEndpointRows().map(row => row.key)
+        assert.ok(keys.includes('wb-proxy/keep-model'), '探测失败时一条都不许删')
+        assert.deepEqual(report.reconcile.removed, [])
+        assert.equal(report.reconcile.probes.every(probe => probe.ok === false), true,
+          '探测失败必须如实标 ok:false')
+        assert.ok(String(report.reconcile.probes[0].reason).includes('500'),
+          `失败原因要带状态码（实际 ${report.reconcile.probes[0].reason}）`)
+      }
+
+      // 18c. 空清单也算失败：网关没就绪 ≠ 这个来源真的一个接口都不提供了。
+      {
+        const { fetchStub } = makeProbe([])
+        globalThis.fetch = fetchStub
+        const holder = createFakeCtx()
+        const inst = plugin.apply(holder.ctx, {})
+        inst.runtime.upsertEndpoint('wb-proxy', 'keep-model', { lane: 'channel' })
+        const report = await inst.runtime.syncCatalog()
+        const keys = inst.runtime.buildEndpointRows().map(row => row.key)
+        assert.ok(keys.includes('wb-proxy/keep-model'), '空清单不得被当成「全删」的依据')
+        assert.deepEqual(report.reconcile.removed, [])
+      }
+    } finally {
+      globalThis.fetch = realFetch
+      process.env.DSH_HOME = tmpHome
+    }
   }
   // #endregion
 

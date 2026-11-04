@@ -414,4 +414,25 @@ if (typeof summarizeKpi !== 'function') throw new Error('client 必须暴露 sum
   assert(/密钥|keys/i.test(groupTitles[2]), `第三组应是已填入的提供商 API 密钥，实际 ${groupTitles[2]}`)
 }
 
+// ── P1 打磨：悬停反馈只给真能点的东西、字号不落半像素、版面不抖 ──────
+{
+  assert(!source.includes('.ofmq-row:hover'),
+    '卡片行不可点，不许给悬停底色——那是假承诺')
+  const line1At = source.indexOf('.ofmq-line1 {')
+  assert(line1At >= 0, '找不到 .ofmq-line1 规则')
+  assert(!source.slice(line1At, line1At + 300).includes('align-items:baseline'),
+    '车道胶囊带描边，baseline 对齐会把它往下拽一格')
+  assert(!source.includes('font-size:10.5px'), '10.5px 是半像素字号，必须落到 11px')
+  const freshAt2 = source.indexOf('.ofmq-fresh {')
+  assert(freshAt2 >= 0, '找不到 .ofmq-fresh 规则')
+  const freshRule = source.slice(freshAt2, source.indexOf('}', freshAt2))
+  assert(freshRule.includes('display:grid') && !freshRule.includes('flex-wrap'),
+    '新鲜度恒为两条，用定宽网格；flex-wrap 会让整页高度抖动')
+  assert(/\.ofmq-search \{[^}]*cursor:text/.test(source), '搜索框光标必须是 I 型')
+  assert(source.includes('.ofmq-search:hover { background:transparent; }'),
+    '搜索框是输入框，悬停不该有按钮底色')
+  assert(/\.ofmq-main-wb \{[^}]*padding:/.test(source),
+    'WB Proxy 页是独立一页，留白要自己给，否则 iframe 贴边')
+}
+
 console.log('client-test PASS')
