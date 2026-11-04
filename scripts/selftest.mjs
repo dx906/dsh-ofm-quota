@@ -33,7 +33,7 @@ const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ofm-quota-test-'))
 process.env.DSH_HOME = tmpHome
 
 /** 一个足够像 cordis ctx 的替身：收集监听器、支持 waterfall 链。 */
-function createFakeCtx() {
+function createFakeCtx(options = {}) {
   const listeners = new Map()
   const registered = []
   const ctx = {
@@ -68,6 +68,15 @@ function createFakeCtx() {
         }
       },
     },
+  }
+  if (options.withInject) {
+    // 桩里没有 llm / connection 这两个服务：按 cordis 语义「服务没就绪就不调用
+    // 回调」，这正是真实环境里它们晚到时的行为。只有 webServer 会立刻回调，
+    // 因为挂路由是同步可完成的。
+    ctx.inject = (services, callback) => {
+      if (services.length === 1 && services[0] === 'webServer') callback(ctx)
+      return () => {}
+    }
   }
   return { ctx, listeners, registered }
 }
@@ -225,6 +234,28 @@ async function main() {
   // 与逐日趋势（前端据此刻柱状图）。缺一个，面板那两段就静默消失。
   assert.equal(response.body.warnBelowPct, 20, 'status 应带默认预警阈值 20')
   assert.ok(Array.isArray(response.body.daily), 'status.daily 必须是数组')
+
+  // ── 5b. 融合进来的 credits 半身必须真的挂上路由 ──────────────
+  // 这条守的是「融合到底生效没有」。如果 apply 里 mountCreditsHub 被守卫静默跳过、
+  // 或 credits/host.js 把 inject 的服务名拼错，/api/ofm-quota 那半个插件照样全绿，
+  // 只有这里会红。
+  const fuseHolder = createFakeCtx({ withInject: true })
+  plugin.apply(fuseHolder.ctx, {})
+  const creditsRoute = fuseHolder.registered.find(row => row.path === '/api/credits-hub')
+  assert.ok(creditsRoute, 'apply 应注册 /api/credits-hub 前缀路由')
+  assert.equal(creditsRoute.kind, 'prefix')
+
+  // 探针这条不读文件、不发请求，所以它同时证明「挂上了」和「不联网也能应答」。
+  const sameOriginHeaders = { host: '127.0.0.1:9999', origin: 'http://127.0.0.1:9999' }
+  const creditsPing = await callRoute(creditsRoute.handler, 'GET', '/api/credits-hub', undefined, sameOriginHeaders)
+  assert.equal(creditsPing.status, 200)
+  assert.equal(creditsPing.body.route, 'status', '/api/credits-hub 应回自己的探针')
+
+  const crossOrigin = await callRoute(creditsRoute.handler, 'GET', '/api/credits-hub', undefined, {
+    host: '127.0.0.1:9999',
+    origin: 'http://evil.example',
+  })
+  assert.equal(crossOrigin.status, 403, '跨源请求必须被拒（融合进来的那半身不能裸奔）')
 
   const post = await callRoute(route.handler, 'POST', '/api/ofm-quota/settings', { autoSwitch: false })
   assert.equal(post.status, 200)
