@@ -922,6 +922,11 @@ window.__ModuleLoader__.load({
 .crh-dim.stale-old,.crh-meta .crh-dim.stale-old{color:var(--dsw-alias-label-error,#e05252)}
 .crh-row.expired{opacity:.62}
 
+/* 本次签到新增的积分：领完立刻挂 10 秒，让「+N」看得见再消失。 */
+.crh-gain{margin-left:6px;padding:0 6px;border-radius:999px;font-size:11px;font-weight:600;
+  background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#3ba55c) 18%,transparent);
+  color:var(--dsw-alias-state-success-primary,#3ba55c);font-variant-numeric:tabular-nums}
+
 /* 8788 看板整页嵌入：iframe 自己滚，所以给定高度而不是让它撑满（撑满要先有确定
    的父高度，右侧栏 tab 的高度链不受本插件控制）。 */
 .crh-wbframe{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -1014,6 +1019,9 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'crh-num' },
           h('span', { className: 'crh-big' }, fmt(credits.remain)),
+          typeof props.gain === 'number' && props.gain > 0
+            ? h('span', { className: 'crh-gain', title: t('本次签到新增', 'added by this check-in') }, `+${fmt(props.gain)}`)
+            : null,
           h('span', { className: 'crh-dim' }, `/ ${fmt(credits.size)} ${t('积分', 'credits')}`),
         ),
         h(
@@ -1216,6 +1224,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [claiming, setClaiming] = useState(false)
       const [toast, setToast] = useState(null)
+      /** 本次签到每个 uid 新增的积分，10 秒后自动清空。 */
+      const [gains, setGains] = useState({})
       const mounted = useRef(true)
       const rootRef = useRef(null)
 
@@ -1267,14 +1277,38 @@ window.__ModuleLoader__.load({
         setClaiming(true)
         setToast({ text: t('正在领取…', 'claiming…') })
         try {
+          // 签到接口只回答「领没领到」，不回答「领到多少」。所以领之前先把每个账号
+          // 的余额记下来，领完拿新快照减旧值：差额就是这次加上的积分。上游若滞后，
+          // 差额会算成 0，此时不显示 +N —— 宁可少说，不凭空报数。
+          const before = {}
+          for (const account of (data && data.wb && Array.isArray(data.wb.accounts) ? data.wb.accounts : [])) {
+            const remain = account && account.credits ? account.credits.remain : undefined
+            if (typeof remain === 'number') before[account.uid] = remain
+          }
           const result = await getJson(apiUrl('claim'), { method: 'POST', body: JSON.stringify({}) })
           if (!mounted.current) return
           if (result.snapshot) setData(result.snapshot)
-          const lines = (result.results || []).map((item) =>
-            item.ok
-              ? `✓ ${item.nickname} ${item.msg || t('已领取', 'claimed')}`
-              : `· ${item.nickname} ${item.error || item.msg || t('未领取', 'not claimed')}`,
-          )
+          const gained = {}
+          const afterAccounts = result.snapshot && result.snapshot.wb && Array.isArray(result.snapshot.wb.accounts)
+            ? result.snapshot.wb.accounts
+            : []
+          for (const account of afterAccounts) {
+            const now = account && account.credits ? account.credits.remain : undefined
+            const was = before[account.uid]
+            if (typeof now !== 'number' || typeof was !== 'number') continue
+            if (now - was > 0) gained[account.uid] = now - was
+          }
+          const lines = (result.results || []).map((item) => {
+            const delta = gained[item.uid]
+            const tail = typeof delta === 'number' && delta > 0 ? ` +${fmt(delta)}` : ''
+            return item.ok
+              ? `✓ ${item.nickname} ${item.msg || t('已领取', 'claimed')}${tail}`
+              : `· ${item.nickname} ${item.error || item.msg || t('未领取', 'not claimed')}`
+          })
+          setGains(gained)
+          if (Object.keys(gained).length > 0) {
+            setTimeout(() => { if (mounted.current) setGains({}) }, 10_000)
+          }
           if (!result.ok) lines.unshift(`✗ ${result.error || `HTTP ${result.status}`}`)
           if (lines.length === 0) lines.push(t('没有可签到的账户', 'no account to check in'))
           const failed = result.ok === false || (result.results || []).some((item) => !item.ok)
@@ -1284,7 +1318,7 @@ window.__ModuleLoader__.load({
         } finally {
           if (mounted.current) setClaiming(false)
         }
-      }, [])
+      }, [data])
 
       const totals = (data && data.totals) || { remain: 0, wb: 0, ofm: 0 }
       const wb = data && data.wb
@@ -1362,7 +1396,7 @@ window.__ModuleLoader__.load({
                 ? wb && wb.ok === false
                   ? null
                   : h('div', { className: 'crh-empty' }, t('8788 里还没有账户', 'no account in 8788'))
-                : wbAccounts.map((account) => h(WbAccount, { key: account.uid, account })),
+                : wbAccounts.map((account) => h(WbAccount, { key: account.uid, account, gain: gains[account.uid] })),
             ),
           ),
           h(
