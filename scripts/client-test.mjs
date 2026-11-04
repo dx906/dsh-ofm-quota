@@ -353,4 +353,49 @@ if (typeof summarizeKpi !== 'function') throw new Error('client 必须暴露 sum
     '默认收起时 aria-expanded 必须是 false')
 }
 
+// ── 第 3 步：单位不挤数字、刷新按钮退到折叠组、计数只说一遍 ────
+{
+  // 单位移进标签：320px 侧栏下第一格内容区约 84px，而「12.4k credits」要 93px，
+  // 并排时被省略号吃掉的是数字本身——三块指标里最该读的那个数。
+  const tileAt = source.indexOf('const kpiTile = (label, unit, value, foot, tone)')
+  assert(tileAt >= 0, '找不到 kpiTile：单位应作为第二个参数、渲染进标签')
+  // 用函数边界而不是固定字符窗口：窗口太短会让断言静默空转（写这段时踩过）。
+  const kpiAt = source.indexOf('const kpi = status === null', tileAt)
+  assert(kpiAt > tileAt, '找不到 kpiTile 的结束边界')
+  const tileBody = source.slice(tileAt, kpiAt)
+  assert(tileBody.includes("'ofmq-kpi-unit'"), '单位必须渲染成 ofmq-kpi-unit')
+  assert(!tileBody.includes("createElement('small'"), '单位不得再跟数字并排')
+  assert(source.includes('grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr)'),
+    'KPI 网格必须允许列收缩（minmax(0,…)），否则单位会把数字挤出格子')
+
+  // 计数只说一遍：标题行的 8/47 徽标与 KPI 是同一组数，两处都写等于催人比对。
+  assert(!source.includes('ofmq-badge'), '标题行计数徽标应已删除')
+  const freshAt = source.indexOf('const fresh = status === null')
+  assert(freshAt >= 0, '找不到新鲜度行')
+  const freshEnd = source.indexOf('// ── 首屏三块指标', freshAt)
+  assert(freshEnd > freshAt, '找不到新鲜度行的结束边界')
+  assert(!source.slice(freshAt, freshEnd).includes('totals?.endpoints'),
+    '新鲜度行不得再重复接口条数（KPI 已报）')
+
+  // 求不出总和时，标签必须承认它报的是渠道数，不能站在「可用余额」的位置上。
+  assert(source.includes("t('渠道数', 'channels')"), '求不出总和时标签应写「渠道数」')
+
+  // 手动刷新退到折叠组：它是最低频动作，不占首屏标题行。
+  const headAt = source.indexOf('const head = createElement')
+  const headBody = source.slice(headAt, source.indexOf('const refreshButtons'))
+  assert(!headBody.includes("postJson('sync')"), '「同步」按钮不应再占标题行')
+  assert(!headBody.includes("postJson('balances')"), '「刷新余额」按钮不应再占标题行')
+  const controlsAt = source.indexOf('const controls = status === null')
+  const controlsEnd = source.indexOf('const channelCards = Array.isArray', controlsAt)
+  assert(controlsEnd > controlsAt, '找不到 controls 的结束边界')
+  const controlsBody = source.slice(controlsAt, controlsEnd)
+  assert(controlsBody.includes("'ofmq-actions'"), '折叠组里必须有手动刷新区')
+  assert(controlsBody.includes('refreshButtons'), '折叠组必须真的渲染那两个按钮')
+
+  const tree = creditsPanel({}).props.children[0].props.children.type({ visible: true })
+  const foldTexts = findAll(tree, 'ofmq-fold').map(node => textOf(node).slice(0, 14))
+  assert(foldTexts.some(text => text.includes('兜底')),
+    `第一组标题应仍以「兜底」开头，实际 ${JSON.stringify(foldTexts)}`)
+}
+
 console.log('client-test PASS')

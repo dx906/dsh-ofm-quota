@@ -59,8 +59,6 @@ window.__ModuleLoader__.load({
   font:var(--dsw-font-s-14,13px/1.5 system-ui); color:var(--dsw-alias-label-primary,#ddd); }
 .ofmq-head { display:flex; align-items:center; gap:6px; padding:2px 2px 4px; }
 .ofmq-title { font-weight:600; flex:1; }
-.ofmq-badge { font-size:11px; padding:1px 6px; border-radius:999px;
-  border:1px solid var(--dsw-alias-border-l1,rgba(255,255,255,.14)); opacity:.85; }
 .ofmq-btn { border:1px solid var(--dsw-alias-border-l1,rgba(255,255,255,.14));
   background:transparent; color:inherit; font:inherit; font-size:12px;
   padding:2px 8px; border-radius:6px; cursor:pointer; }
@@ -124,6 +122,8 @@ window.__ModuleLoader__.load({
   font-variant-numeric:tabular-nums; }
 .ofmq-err { font-size:11px; opacity:.7; color:var(--dsw-alias-state-error-primary,#e05252); }
 .ofmq-kv { display:flex; justify-content:space-between; gap:8px; font-size:11px; opacity:.75; }
+.ofmq-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.ofmq-actions-label { font-size:11px; opacity:.62; }
 .ofmq-switch { display:flex; align-items:center; gap:6px; font-size:11.5px; opacity:.85; }
 .ofmq-switch input { accent-color:var(--dsw-alias-state-success-primary,#4caf72); }
 
@@ -200,19 +200,24 @@ window.__ModuleLoader__.load({
 
 /* ── 首屏三块指标 ──────────────────────────────────────────────
    一进来先回答「还剩多少 / 铺了多少条 / 今天跑了多少」。三块等宽网格，
-   数字用 tabular-nums 对齐——否则 4 秒轮询刷新时数字会左右跳。 */
-.ofmq-kpi { display:grid; grid-template-columns:1.3fr 1fr 1fr; gap:8px;
+   数字用 tabular-nums 对齐——否则 4 秒轮询刷新时数字会左右跳。
+   单位写在标签里、不跟数字并排：320px 侧栏下第一格内容区只剩 84px，
+   「12.4k credits」要 93px，单位会把数字挤成省略号——被截掉的偏偏是答案。 */
+.ofmq-kpi { display:grid;
+  grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr); gap:8px;
   padding:0; }
 .ofmq-kpi-tile { display:flex; flex-direction:column; gap:2px; min-width:0;
   padding:10px 12px; border-radius:var(--dsw-radius-md,12px);
   border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2,rgba(127,127,127,.18)));
   background:var(--dsw-alias-settings-card-fill,rgba(127,127,127,.06)); }
-.ofmq-kpi-label { font-size:11px; color:var(--dsw-alias-label-secondary);
-  letter-spacing:.02em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.ofmq-kpi-value { display:flex; align-items:baseline; gap:4px; font-size:20px;
-  font-weight:600; line-height:1.15; font-variant-numeric:tabular-nums;
-  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.ofmq-kpi-value small { font-size:11px; font-weight:500; opacity:.68; }
+.ofmq-kpi-label { display:flex; align-items:baseline; gap:3px; font-size:11px;
+  color:var(--dsw-alias-label-secondary); letter-spacing:.02em; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; }
+/* 挤不下时先牺牲单位，数字不截 */
+.ofmq-kpi-unit { flex:0 1 auto; min-width:0; font-weight:400; opacity:.7;
+  overflow:hidden; text-overflow:ellipsis; }
+.ofmq-kpi-value { font-size:20px; font-weight:600; line-height:1.15;
+  font-variant-numeric:tabular-nums; white-space:nowrap; }
 .ofmq-kpi-foot { font-size:11px; opacity:.62; font-variant-numeric:tabular-nums;
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ofmq-kpi-stale .ofmq-kpi-foot { color:var(--dsw-alias-state-warn-primary,#e0a030); opacity:1; }
@@ -461,7 +466,7 @@ window.__ModuleLoader__.load({
             ? null
             : createElement('span', { className: 'ofmq-err' },
                 card.refreshedAt === 0
-                  ? t('余额未读取 · 点「刷新余额」', 'not read yet · press Balances')
+                  ? t('余额未读取 · 见「兜底、刷新与切换」', 'not read yet · see fallback group')
                   : t('取不到（最近一次读取失败）', 'unavailable (last read failed)')),
           createElement('span', null, `${card.models} ${t('个模型', 'models')}`),
         ),
@@ -611,10 +616,15 @@ window.__ModuleLoader__.load({
         }
       }
 
+      // 标题行只留标题。右边原来挂着「8/47」徽标和两个刷新按钮：那组计数与
+      // KPI 的「接口 47 条 / 已知额度 8」是同一组数，两处都写等于催人比对；
+      // 两个按钮又是最低频的动作（清单 60 秒节流自动补、余额超 5 分钟自动补读）。
       const head = createElement('div', { className: 'ofmq-head' },
         createElement('span', { className: 'ofmq-title' }, t('接口额度', 'Endpoint quotas')),
-        status === null ? null : createElement('span', { className: 'ofmq-badge' },
-          `${status.totals?.known ?? 0}/${status.totals?.endpoints ?? 0}`),
+      )
+
+      // 手动刷新按钮不再占标题行，交给「兜底与刷新」折叠组。
+      const refreshButtons = [
         createElement('button', {
           className: 'ofmq-btn',
           disabled: busy !== '',
@@ -640,9 +650,14 @@ window.__ModuleLoader__.load({
               : t('没有可读余额的渠道', 'no readable channel')
           }),
         }, busy === 'balances' ? '…' : t('刷新余额', 'Balances')),
-      )
+      ]
 
       const controls = status === null ? null : createElement('div', null,
+        // 手动刷新放在折叠组里：清单 60 秒节流自动同步、余额超 5 分钟自动补读，
+        // 手动只是备用手段，不该占首屏标题行。
+        createElement('div', { className: 'ofmq-actions' },
+          createElement('span', { className: 'ofmq-actions-label' }, t('手动刷新', 'manual refresh')),
+          refreshButtons),
         createElement('label', { className: 'ofmq-switch' },
           createElement('input', {
             type: 'checkbox',
@@ -673,8 +688,8 @@ window.__ModuleLoader__.load({
       const channelCards = Array.isArray(status?.channels) ? status.channels : []
       const channelList = channelCards.length === 0
         ? createElement('div', { className: 'ofmq-empty' },
-            t('本机还没有已登录的渠道账号。在 Our Free Model 的设置页登录后点「刷新余额」。',
-              'No signed-in channel accounts yet. Sign in from Our Free Model, then press Balances.'))
+            t('本机还没有已登录的渠道账号。在 Our Free Model 的设置页登录后，展开「兜底、刷新与切换」点「刷新余额」。',
+              'No signed-in channel accounts yet. Sign in from Our Free Model, then open the fallback group and press Balances.'))
         : createElement('div', { className: 'ofmq-list' },
             channelCards.map(card => createElement(ChannelCard, { key: card.provider, card })))
 
@@ -827,9 +842,11 @@ window.__ModuleLoader__.load({
       const balanceAt = balanceTimes.length > 0 ? Math.max(...balanceTimes) : 0
       const balanceStale = balanceAt > 0 && Date.now() - balanceAt > 5 * 60 * 1000
       const fresh = status === null ? null : createElement('div', { className: 'ofmq-fresh' },
+        // 条数不在这里重复：KPI 第二格已经说了「接口 47 条」，这行只负责时间。
         createElement('span', null,
-          `${t('接口清单', 'catalog')} ${status.totals?.endpoints ?? 0} ${t('条', 'rows')} · `
-          + (catalogAt > 0 ? `${t('同步于', 'synced')} ${relativeTime(catalogAt)}` : t('尚未同步', 'not synced'))),
+          catalogAt > 0
+            ? `${t('接口清单同步于', 'catalog synced')} ${relativeTime(catalogAt)}`
+            : t('接口清单尚未同步', 'catalog not synced')),
         createElement('span', { className: balanceStale ? 'ofmq-fresh-stale' : undefined },
           balanceAt > 0
             ? `${t('余额读取于', 'balances read')} ${relativeTime(balanceAt)}`
@@ -840,20 +857,22 @@ window.__ModuleLoader__.load({
       // 面板一进来就该回答「还剩多少 / 铺了多少条 / 今天跑了多少」。原来这三个
       // 问题散在两段说明、八张卡片和 47 行明细里，得自己加总才读得出来。
       const kpiData = summarizeKpi(status)
-      const kpiTile = (label, value, unit, foot, tone) => createElement(
+      const kpiTile = (label, unit, value, foot, tone) => createElement(
         'div',
         { className: `ofmq-kpi-tile${tone === '' ? '' : ` ofmq-kpi-${tone}`}` },
-        createElement('span', { className: 'ofmq-kpi-label' }, label),
-        createElement('div', { className: 'ofmq-kpi-value' },
-          createElement('span', null, value),
-          unit === '' ? null : createElement('small', null, unit)),
+        createElement('span', { className: 'ofmq-kpi-label' },
+          label,
+          unit === '' ? null : createElement('span', { className: 'ofmq-kpi-unit' }, unit)),
+        createElement('span', { className: 'ofmq-kpi-value' }, value),
         foot === '' ? null : createElement('span', { className: 'ofmq-kpi-foot' }, foot),
       )
       const kpi = status === null ? null : createElement('div', { className: 'ofmq-kpi' },
+        // 求不出总和时不能让它站在「可用余额」的位置上：那时数字是渠道数，
+        // 标签就得说渠道数，否则一个数量被读成另一种量。
         kpiTile(
-          t('可用余额', 'available'),
+          kpiData.canSum ? t('可用余额', 'available') : t('渠道数', 'channels'),
+          kpiData.canSum ? kpiData.unit : '',
           kpiData.canSum ? formatNumber(kpiData.total) : String(kpiData.channelCount),
-          kpiData.canSum ? kpiData.unit : t('个渠道', 'channels'),
           kpiData.canSum
             ? `${kpiData.usable}/${kpiData.channelCount} ${t('个渠道在用', 'channels in use')}`
             : t('单位不一致，见下方各渠道', 'mixed units, see channels'),
@@ -861,15 +880,15 @@ window.__ModuleLoader__.load({
         ),
         kpiTile(
           t('接口', 'endpoints'),
-          String(kpiData.endpoints),
           t('条', 'rows'),
+          String(kpiData.endpoints),
           `${t('已知额度', 'with quota')} ${kpiData.known}`,
           '',
         ),
         kpiTile(
           t('今日调用', 'today'),
-          formatNumber(kpiData.todayRequests),
           t('次', 'req'),
+          formatNumber(kpiData.todayRequests),
           kpiData.failures > 0
             ? t(`近期失败 ${kpiData.failures}`, `${kpiData.failures} failures`)
             : `${t('冷却', 'cooling')} ${kpiData.blocked}`,
@@ -903,7 +922,7 @@ window.__ModuleLoader__.load({
         warn,
         body,
         fold(showStrategy, () => setShowStrategy(value => !value),
-          t('兜底与自动切换', 'fallback & auto-switch'), '', controls),
+          t('兜底、刷新与切换', 'fallback, refresh & switch'), '', controls),
         fold(showUsage, () => setShowUsage(value => !value),
           t('用量与趋势', 'usage & trend'), `${daily.length} ${t('天', 'days')}`, [trend, modelList]),
         fold(showLanes, () => setShowLanes(value => !value),
