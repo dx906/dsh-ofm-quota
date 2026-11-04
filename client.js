@@ -47,6 +47,14 @@ window.__ModuleLoader__.load({
     }
 
     const STYLES = `
+/* ── 局部度量 token ───────────────────────────────────────────
+   只在本插件作用域里定义，不进宿主。gutter 决定一条流里所有块的左边缘，
+   block/card 管纵向节奏，fs-* 是字号阶梯。值全部沿用改动前的实测值——
+   这一步只把散落的同一个数收成一个名字，不改审美。 */
+.ofmq-root, .ofmq-main {
+  --ofmq-gutter:14px; --ofmq-block:16px; --ofmq-card:8px; --ofmq-hair:.5px;
+  --ofmq-fs-value:22px; --ofmq-fs-amount:17px; --ofmq-fs-title:13px;
+  --ofmq-fs-body:12px; --ofmq-fs-meta:11px; --ofmq-fs-badge:10px; }
 .ofmq-root { display:flex; flex-direction:column; gap:6px; padding:6px 8px 12px;
   font:var(--dsw-font-s-14,13px/1.5 system-ui); color:var(--dsw-alias-label-primary,#ddd); }
 .ofmq-head { display:flex; align-items:center; gap:6px; padding:2px 2px 4px; }
@@ -58,7 +66,7 @@ window.__ModuleLoader__.load({
   padding:2px 8px; border-radius:6px; cursor:pointer; }
 .ofmq-btn:hover { background:color-mix(in srgb, currentColor 8%, transparent); }
 .ofmq-btn:disabled { opacity:.45; cursor:default; }
-.ofmq-sum { display:flex; gap:6px; flex-wrap:wrap; padding:0 2px; }
+.ofmq-sum { display:flex; gap:6px; flex-wrap:wrap; padding:0; }
 .ofmq-sum span { font-size:11px; opacity:.72; }
 .ofmq-list { display:flex; flex-direction:column; gap:4px; }
 .ofmq-row { display:flex; flex-direction:column; gap:3px; padding:6px 8px; border-radius:8px;
@@ -87,24 +95,25 @@ window.__ModuleLoader__.load({
 .ofmq-empty { padding:16px 8px; text-align:center; font-size:12px; opacity:.6; line-height:1.7; }
 .ofmq-section { font-size:11px; opacity:.6; padding:6px 2px 0; letter-spacing:.02em; }
 /* 数据新鲜度：额度必须能自证「什么时候读到的」，否则「实时」只是口号 */
-.ofmq-fresh { display:flex; flex-wrap:wrap; gap:2px 14px; padding:0 14px 8px;
-  font-size:11px; opacity:.62; font-variant-numeric:tabular-nums; }
-.ofmq-fresh-stale { color:var(--dsw-alias-warning,#e0a030); opacity:1; }
+.ofmq-fresh { display:flex; flex-wrap:wrap; gap:2px 14px; padding:0;
+  font-size:var(--ofmq-fs-meta,11px); opacity:.62; font-variant-numeric:tabular-nums; }
+.ofmq-fresh-stale { color:var(--dsw-alias-state-warn-primary,#e0a030); opacity:1; }
 /* 余额预警：一条顶在最上面的窄带，不抢余额卡片的注意力，但躲不开。 */
 .ofmq-warn { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px;
   padding:6px 10px; border-radius:8px; font-size:11px; line-height:1.4;
-  border:.5px solid color-mix(in srgb, var(--dsw-alias-warning,#e0a030) 55%, transparent);
-  background:color-mix(in srgb, var(--dsw-alias-warning,#e0a030) 14%, transparent);
-  color:var(--dsw-alias-warning,#e0a030); font-variant-numeric:tabular-nums; }
+  border:.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary,#e0a030) 55%, transparent);
+  background:color-mix(in srgb, var(--dsw-alias-state-warn-primary,#e0a030) 14%, transparent);
+  color:var(--dsw-alias-state-warn-primary,#e0a030); font-variant-numeric:tabular-nums; }
 .ofmq-warn-tag { font-weight:600; }
 /* 逐日柱状：条高按当窗口峰值归一，最小 3% 保证「有 0 之外的极小值」也看得见。 */
-.ofmq-spark { display:flex; align-items:flex-end; gap:2px; height:46px; padding:2px 2px 0; }
+.ofmq-spark { display:flex; align-items:flex-end; gap:2px; height:46px; padding:2px 0 0; }
 .ofmq-spark-bar { flex:1 1 0; display:flex; align-items:flex-end; height:100%; min-width:0; }
 .ofmq-spark-bar i { display:block; width:100%; border-radius:2px 2px 0 0;
   background:color-mix(in srgb, var(--dsw-alias-brand-primary,#4f6ef7) 75%, transparent); }
 .ofmq-spark-bar:hover i { background:var(--dsw-alias-brand-primary,#4f6ef7); }
 .ofmq-spark-axis { display:flex; justify-content:space-between; gap:6px;
-  font-size:10px; opacity:.45; padding:0 2px; font-variant-numeric:tabular-nums; }
+  font-size:var(--ofmq-fs-badge,10px); opacity:.45; padding:0;
+  font-variant-numeric:tabular-nums; }
 .ofmq-err { font-size:11px; opacity:.7; color:var(--dsw-alias-state-error-primary,#e05252); }
 .ofmq-kv { display:flex; justify-content:space-between; gap:8px; font-size:11px; opacity:.75; }
 .ofmq-switch { display:flex; align-items:center; gap:6px; font-size:11.5px; opacity:.85; }
@@ -134,6 +143,7 @@ window.__ModuleLoader__.load({
    看上去就是两个功能被硬拼在一起。它们本来就是一件事：
    上面是「这些渠道还剩多少」，下面是「这堆余额来自哪个账户、怎么领」。 */
 .ofmq-main { display:flex; flex-direction:column; height:100%; min-height:0;
+  padding:0 var(--ofmq-gutter,14px) 16px;
   overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; }
 .ofmq-main-sec { display:flex; flex-direction:column; min-width:0; }
 .ofmq-main-sec-quota { flex:0 0 auto; }
@@ -141,22 +151,31 @@ window.__ModuleLoader__.load({
 /* 积分半身的 .crh-root 原本是整页面板、自己滚；进了这条流就把滚动交回 .ofmq-main */
 .ofmq-main-sec-credits .crh-root { height:auto !important; max-height:none !important;
   overflow:visible !important; }
-.ofmq-main-sec-credits .crh-scroll { overflow:visible; padding:0 10px 14px; gap:16px; }
-.ofmq-main-sep { flex:0 0 auto; height:1px; margin:0 12px;
+/* 一条流只有一个左边缘：gutter 提到 .ofmq-main 上，下面每块的左右内距归零。
+   卡片内部的 12/14px 是"卡内的呼吸"，不是"块的缩进"，保留不动。 */
+.ofmq-main-sec-credits .crh-scroll { overflow:visible; padding:0 0 14px;
+  gap:var(--ofmq-block,16px); }
+.ofmq-main-sep { flex:0 0 auto; height:1px; margin:0;
   background:var(--dsw-alias-border-l1,rgba(255,255,255,.1)); }
 /* ── 两段共用一套卡片语言 ───────────────────────────────────────
    额度段的 .ofmq-* 与积分段的 .crh-* 历史上各自长成一套（8px vs 12px 圆角、
    1px vs .5px 描边、6px vs 12px 内距），并排放在一屏里像两个插件拼起来的。
    这里只覆盖这两段内部的选择器，右栏时代的 .ofmq-root 不受影响。 */
-/* 右栏时代 .ofmq-root 自带 6/8px 内距，进主区后交还给每段自己的 head 行 */
-.ofmq-main .ofmq-root { padding:0; gap:0; }
+/* 右栏时代 .ofmq-root 自带 6/8px 内距；进主区后横向交还给 gutter，
+   纵向交给 gap——否则"块 padding + 容器 gap"会叠成五种间距。 */
+.ofmq-main .ofmq-root { padding:0; gap:var(--ofmq-block,16px); }
 .ofmq-main .ofmq-head,
 .ofmq-main-sec-credits .crh-head { display:flex; align-items:center; gap:4px 8px;
-  flex-wrap:wrap; flex:0 0 auto; padding:14px 14px 10px; }
+  flex-wrap:wrap; flex:0 0 auto; padding:14px 0 0; }
 .ofmq-main .ofmq-head .ofmq-title,
 .ofmq-main-sec-credits .crh-total { font-size:13px; font-weight:600; flex:1; }
 .ofmq-main .ofmq-sum,
-.ofmq-main-sec-credits .crh-split { padding:0 14px 4px; }
+.ofmq-main-sec-credits .crh-split { padding:0 0 4px; }
+/* 两段的操作按钮此前是两套度量（22px vs 30px 高、6px vs 8px 圆角），
+   并排时像两个不同年代的控件。这里按积分段那套收敛，两边同高同圆角。 */
+.ofmq-main .ofmq-btn,
+.ofmq-main-sec-credits .crh-btn { padding:5px 10px; line-height:18px;
+  font-size:var(--ofmq-fs-body,12px); border-radius:var(--dsw-radius-sm,8px); }
 .ofmq-main .ofmq-row,
 .ofmq-main-sec-credits .crh-row { padding:12px 14px; gap:6px;
   border-radius:var(--dsw-radius-md,12px);
@@ -164,18 +183,18 @@ window.__ModuleLoader__.load({
   background:var(--dsw-alias-settings-card-fill,transparent); }
 .ofmq-main .ofmq-row-flat, .ofmq-main-sec-credits .crh-row.flat { padding:10px 14px; }
 .ofmq-main .ofmq-list,
-.ofmq-main-sec-credits .crh-sec-body { gap:10px; padding:0 14px; }
+.ofmq-main-sec-credits .crh-sec-body { gap:var(--ofmq-card,8px); padding:0; }
 .ofmq-main .ofmq-section,
 .ofmq-main-sec-credits .crh-sec-head { font-size:12px; font-weight:600; opacity:1;
-  color:var(--dsw-alias-label-secondary); letter-spacing:.02em; padding:14px 2px 8px; }
+  color:var(--dsw-alias-label-secondary); letter-spacing:.02em; padding:4px 0 0; }
 .ofmq-main .ofmq-empty,
-.ofmq-main-sec-credits .crh-empty { padding:20px 14px; }
+.ofmq-main-sec-credits .crh-empty { padding:20px 0; }
 
 /* ── 首屏三块指标 ──────────────────────────────────────────────
    一进来先回答「还剩多少 / 铺了多少条 / 今天跑了多少」。三块等宽网格，
    数字用 tabular-nums 对齐——否则 4 秒轮询刷新时数字会左右跳。 */
 .ofmq-kpi { display:grid; grid-template-columns:1.3fr 1fr 1fr; gap:8px;
-  padding:0 14px 10px; }
+  padding:0; }
 .ofmq-kpi-tile { display:flex; flex-direction:column; gap:2px; min-width:0;
   padding:10px 12px; border-radius:var(--dsw-radius-md,12px);
   border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2,rgba(127,127,127,.18)));
@@ -188,8 +207,8 @@ window.__ModuleLoader__.load({
 .ofmq-kpi-value small { font-size:11px; font-weight:500; opacity:.68; }
 .ofmq-kpi-foot { font-size:11px; opacity:.62; font-variant-numeric:tabular-nums;
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.ofmq-kpi-stale .ofmq-kpi-foot { color:var(--dsw-alias-warning,#e0a030); opacity:1; }
-.ofmq-kpi-warn .ofmq-kpi-foot { color:var(--dsw-alias-warning,#e0a030); opacity:1; }
+.ofmq-kpi-stale .ofmq-kpi-foot { color:var(--dsw-alias-state-warn-primary,#e0a030); opacity:1; }
+.ofmq-kpi-warn .ofmq-kpi-foot { color:var(--dsw-alias-state-warn-primary,#e0a030); opacity:1; }
 
 /* ── 折叠组：低频内容收进来，首屏只留指标和渠道卡 ───────────── */
 .ofmq-fold { display:flex; flex-direction:column; min-width:0; }
@@ -199,12 +218,14 @@ window.__ModuleLoader__.load({
 .ofmq-fold-caret { width:10px; font-size:10px; opacity:.7; }
 .ofmq-fold-count { margin-left:auto; font-weight:400; opacity:.6;
   font-variant-numeric:tabular-nums; }
-.ofmq-fold-body { display:flex; flex-direction:column; gap:10px; padding:0 0 6px; }
+.ofmq-fold-body { display:flex; flex-direction:column; gap:var(--ofmq-card,8px);
+  padding:0; }
 /* 47 行明细自己滚，不靠折叠组把整页顶长 */
 .ofmq-folds-scroll { display:flex; flex-direction:column; gap:6px; max-height:44vh;
   overflow-y:auto; overscroll-behavior:contain; padding-right:2px; }
 .ofmq-block { display:flex; flex-direction:column; gap:6px; min-width:0; }
-.ofmq-sub { font-size:11px; font-weight:600; opacity:.66; padding:6px 2px 2px; }
+.ofmq-sub { font-size:var(--ofmq-fs-meta,11px); font-weight:600; opacity:.66;
+  padding:0; }
 .ofmq-search { width:100%; text-align:left; padding:4px 8px; }
 
 /* WB Proxy 看板：整页 iframe，不再固定 720px 上限，撑满剩下的高度 */
@@ -224,8 +245,8 @@ window.__ModuleLoader__.load({
   cursor:default; user-select:none; }
 .ofmq-chip-prov { min-width:0; overflow:hidden; text-overflow:ellipsis; opacity:.85; }
 .ofmq-chip-num { flex:0 0 auto; font-variant-numeric:tabular-nums; font-weight:600; }
-.ofmq-chip.low { border-color:var(--dsw-alias-state-warn,rgba(255,186,66,.55));
-  color:var(--dsw-alias-state-warn,#ffba42); }
+.ofmq-chip.low { border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#e0a030) 55%,transparent);
+  color:var(--dsw-alias-state-warn-primary,#e0a030); }
 .ofmq-chip.dead { opacity:.55; }
 `
 
@@ -1224,7 +1245,7 @@ window.__ModuleLoader__.load({
 .crh-bar{position:relative;height:4px;border-radius:999px;background:rgba(127,127,127,.2);overflow:hidden}
 .crh-bar i{position:absolute;inset:0 auto 0 0;border-radius:999px;background:var(--dsw-alias-state-success-primary,#4caf72);transition:width .24s ease}
 .crh-bar i.warn{background:var(--dsw-alias-state-warn-primary,#e0a030)}
-.crh-bar i.low{background:var(--dsw-alias-label-error,#e05252)}
+.crh-bar i.low{background:var(--dsw-alias-state-error-primary,#e05252)}
 .crh-meta{display:flex;gap:4px 12px;flex-wrap:wrap;font-size:12px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
 .crh-chips{display:flex;gap:6px;flex-wrap:wrap}
 .crh-chip{font-size:11px;line-height:18px;padding:0 8px;border-radius:var(--dsw-radius-xs,4px);background:rgba(127,127,127,.14);color:var(--dsw-alias-label-secondary);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
@@ -1234,20 +1255,20 @@ window.__ModuleLoader__.load({
 .crh-prov{display:flex;flex-direction:column;gap:8px;padding:10px 0 0 12px;border-top:.5px solid var(--dsw-alias-border-l2,rgba(255,255,255,.12));border-left:2px solid color-mix(in srgb,var(--dsw-alias-border-l2,rgba(255,255,255,.12)) 70%,transparent)}
 .crh-prov:first-child{border-top:none;padding-top:0}
 .crh-prov-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
-.crh-err{padding:8px 12px;border-radius:var(--dsw-radius-sm,8px);background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e05252) 12%,transparent);border:.5px solid color-mix(in srgb,var(--dsw-alias-state-error-primary,#e05252) 40%,transparent);color:var(--dsw-alias-label-error,#e05252);font-size:12px;line-height:18px;word-break:break-all}
+.crh-err{padding:8px 12px;border-radius:var(--dsw-radius-sm,8px);background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e05252) 12%,transparent);border:.5px solid color-mix(in srgb,var(--dsw-alias-state-error-primary,#e05252) 40%,transparent);color:var(--dsw-alias-state-error-primary,#e05252);font-size:12px;line-height:18px;word-break:break-all}
 .crh-empty{padding:16px 8px;text-align:center;font-size:12px;line-height:1.7;color:var(--dsw-alias-label-tertiary)}
 .crh-toast{position:absolute;left:clamp(16px,4vw,32px);right:clamp(16px,4vw,32px);bottom:12px;z-index:5;padding:8px 12px;border-radius:var(--dsw-radius-sm,8px);font-size:12px;line-height:18px;white-space:pre-wrap;word-break:break-word;background:var(--dsw-alias-toast-bg,rgba(76,141,255,.16));color:var(--dsw-alias-toast-label,inherit);border:.5px solid var(--dsw-alias-border-l2,rgba(255,255,255,.2));box-shadow:var(--dsw-shadow-lv3,0 2px 10px rgba(0,0,0,.18))}
-.crh-toast.err{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e05252) 14%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e05252) 40%,transparent);color:var(--dsw-alias-label-error,#e05252)}
+.crh-toast.err{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e05252) 14%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e05252) 40%,transparent);color:var(--dsw-alias-state-error-primary,#e05252)}
 .crh-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary));font-variant-numeric:tabular-nums}
 .crh-foot .stale{color:var(--dsw-alias-state-warn-primary,#e0a030)}
 .crh-dim.stale-warn,.crh-meta .crh-dim.stale-warn{color:var(--dsw-alias-state-warn-primary,#e0a030)}
-.crh-dim.stale-old,.crh-meta .crh-dim.stale-old{color:var(--dsw-alias-label-error,#e05252)}
+.crh-dim.stale-old,.crh-meta .crh-dim.stale-old{color:var(--dsw-alias-state-error-primary,#e05252)}
 .crh-row.expired{opacity:.62}
 
 /* 本次签到新增的积分：领完立刻挂 10 秒，让「+N」看得见再消失。 */
 .crh-gain{margin-left:6px;padding:0 6px;border-radius:999px;font-size:11px;font-weight:600;
-  background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#3ba55c) 18%,transparent);
-  color:var(--dsw-alias-state-success-primary,#3ba55c);font-variant-numeric:tabular-nums}
+  background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#4caf72) 18%,transparent);
+  color:var(--dsw-alias-state-success-primary,#4caf72);font-variant-numeric:tabular-nums}
 
 /* 8788 看板整页嵌入：iframe 自己滚，所以给定高度而不是让它撑满（撑满要先有确定
    的父高度，右侧栏 tab 的高度链不受本插件控制）。 */

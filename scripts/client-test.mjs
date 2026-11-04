@@ -299,4 +299,29 @@ if (typeof summarizeKpi !== 'function') throw new Error('client 必须暴露 sum
     `必须有「兜底与自动切换」折叠组，实际 ${JSON.stringify(folds)}`)
 }
 
+// ── 第 1 步（纯 CSS）：一条流只能有一个左边缘、一套按钮度量 ────
+{
+  const near = needle => {
+    const at = source.indexOf(needle)
+    assert(at >= 0, `样式里找不到 ${needle}`)
+    return source.slice(at, at + 240)
+  }
+  // 横向缩进只允许出现在 .ofmq-main 的 gutter 上，块自己不许再加左右内距
+  for (const leftover of ['padding:0 14px', 'padding:14px 14px', 'padding:20px 14px',
+    'padding:0 10px 14px', 'padding:0 2px', 'padding:6px 2px 2px']) {
+    assert(!source.includes(leftover), `块级横向缩进应归零，不该再有 ${leftover}`)
+  }
+  assert(near('.ofmq-main { display:flex').includes('padding:0 var(--ofmq-gutter'),
+    '.ofmq-main 必须用 gutter token 撑左右内距')
+  assert(near('.ofmq-main .ofmq-root {').includes('gap:var(--ofmq-block'),
+    '纵向节奏应交给 --ofmq-block')
+  assert(/\.ofmq-main \.ofmq-btn,\s*\.ofmq-main-sec-credits \.crh-btn/.test(source),
+    '两段按钮必须共用同一条度量规则')
+  // 状态色：一个语义只留一个变量名与一个 fallback
+  for (const dead of ['dsw-alias-warning', 'dsw-alias-label-error', '#3ba55c',
+    '#ffba42', 'dsw-alias-state-warn,']) {
+    assert(!source.includes(dead), `状态色应已收敛，不该再出现 ${dead}`)
+  }
+}
+
 console.log('client-test PASS')
