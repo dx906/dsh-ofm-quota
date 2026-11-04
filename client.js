@@ -599,7 +599,8 @@ window.__ModuleLoader__.load({
       const [pane, setPane] = useState('quota')
       const panes = [
         { id: 'quota', label: t('接口额度', 'Endpoints') },
-        { id: 'credits', label: t('积分与面板', 'Credits') },
+        { id: 'credits', label: t('积分', 'Credits') },
+        { id: 'wb', label: '8788' },
       ]
       return createElement('div', { className: 'ofmq-unified' },
         createElement('div', { className: 'ofmq-seg' },
@@ -612,7 +613,9 @@ window.__ModuleLoader__.load({
         createElement('div', { className: 'ofmq-pane' },
           pane === 'quota'
             ? createElement(QuotaPanel, { visible })
-            : createElement(creditsClient.Dashboard)),
+            : pane === 'credits'
+              ? createElement(creditsClient.Dashboard)
+              : createElement(creditsClient.WbFrame)),
       )
     }
 
@@ -798,6 +801,13 @@ window.__ModuleLoader__.load({
 .crh-dim.stale-warn,.crh-meta .crh-dim.stale-warn{color:var(--dsw-alias-state-warn-primary,#e0a030)}
 .crh-dim.stale-old,.crh-meta .crh-dim.stale-old{color:var(--dsw-alias-label-error,#e05252)}
 .crh-row.expired{opacity:.62}
+
+/* 8788 看板整页嵌入：iframe 自己滚，所以给定高度而不是让它撑满（撑满要先有确定
+   的父高度，右侧栏 tab 的高度链不受本插件控制）。 */
+.crh-wbframe{display:flex;flex-direction:column;gap:6px;min-width:0}
+.crh-wbframe-el{width:100%;height:clamp(360px,62vh,720px);border:.5px solid var(--dsw-alias-border-l2,rgba(255,255,255,.12));border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-l1,#141414)}
+.crh-wbframe-foot{display:flex;align-items:center;gap:10px;justify-content:space-between;font-size:11px}
+.crh-wbframe-foot .crh-more{margin-left:auto}
 .crh-prov-head .crh-more{margin-left:auto}
 @container (max-width:520px){.crh-total{font-size:22px}.crh-big{font-size:16px}.crh-head{align-items:center}.crh-meta{gap:2px 10px}.crh-btn{padding:5px 10px}}
 @container (max-width:380px){.crh-total{font-size:19px}.crh-split{font-size:11px}.crh-big{font-size:15px}}
@@ -1337,10 +1347,51 @@ window.__ModuleLoader__.load({
       }, label)
     }
 
+    const DEFAULT_WB_BASE = 'http://127.0.0.1:8788'
+
+    /**
+     * 8788（workbuddy2api-hub）自己的用量看板，整页 iframe 嵌进来。
+     *
+     * 为什么不走同源反向代理：那页是 1MB 的整页 SPA，资源全是 `/` 开头的绝对路径，
+     * 代理要重写全部路径；更要命的是它的登录令牌存在 sessionStorage，代理改不了
+     * 那个存储域。8788 自己没发 X-Frame-Options / CSP frame-ancestors，可以直连嵌。
+     *
+     * 代价：它的登录闸门会在 iframe 里自己弹一次（口令进 iframe 自己的会话存储）。
+     * 这里不代登录、不注入口令——那属于越权替用户做认证。
+     */
+    function WbFrame() {
+      const [base, setBase] = useState(DEFAULT_WB_BASE)
+      useEffect(() => {
+        let alive = true
+        getJson(apiUrl('status'))
+          .then((next) => {
+            if (!alive) return
+            const url = next && next.wb && next.wb.baseUrl
+            if (typeof url === 'string' && url !== '') setBase(url)
+          })
+          .catch(() => {})
+        return () => { alive = false }
+      }, [])
+      return h('div', { className: 'crh-wbframe' },
+        h('iframe', {
+          className: 'crh-wbframe-el',
+          src: base,
+          title: 'WorkBuddy 8788',
+          loading: 'lazy',
+        }),
+        h('div', { className: 'crh-wbframe-foot' },
+          h('span', { className: 'crh-dim' }, base),
+          h('a', { className: 'crh-more', href: base, target: '_blank', rel: 'noreferrer' },
+            t('在新窗口打开', 'open in new window')),
+        ),
+      )
+    }
+
     const exports = { name: 'dsh-credits-hub' }
 
     // 供上半身的统一 tab 直接渲染：Dashboard 自管数据与轮询，这里只把它交出去。
     exports.Dashboard = Dashboard
+    exports.WbFrame = WbFrame
 
     // 关键：不要在插件顶层声明 inject: ['slots']。
     //
