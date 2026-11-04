@@ -1,7 +1,7 @@
 /**
  * 离线自检：不启动宿主，直接在一个假 ctx 上跑 index.js 的运行时。
  *
- * 覆盖 19 组（编号见文件内的 `── N.` 注释）：
+ * 覆盖 20 组（编号见文件内的 `── N.` 注释）：
  *   1. `llm/stream` 旁听 usage、流原样透传
  *   2. 同名备用接口优先 / `-free` 归一 / 官方路由排除
  *   3. 官方兜底默认关闭（null）/ 显式开启 / 必须能再关掉
@@ -21,6 +21,7 @@
  *  17. 死代码审计四条（账号累加 / 解除冷却 / 失败回写 / reset）
  *  18. 按来源核对清单（自述清单差集删除 / 探测失败不删 / 空清单不删）
  *  19. 按来源声明显示（catalog 与探测都算声明 / 只被调用过的不算 / 凭证过期不算可用）
+ *  20. llm 服务里的来源（CodeArts 等自述清单同样算声明 / 问不出不动 / 空清单不算数）
  *
  * 跑法：node scripts/selftest.mjs（或 pnpm test:host）
  */
@@ -1266,6 +1267,114 @@ async function main() {
       assert.equal(card('wb-proxy').enabled, true, '未过期渠道必须可用')
       assert.ok(card('wb-proxy').declaredModels >= 1,
         '渠道卡要报「来源声明了几条」，否则用户无法判断这个渠道究竟能用什么')
+    } finally {
+      globalThis.fetch = realFetch
+      process.env.DSH_HOME = tmpHome
+    }
+  }
+  // #endregion
+
+  // #region hidden ── 20. llm 服务里的来源：它声明的接口同样算数 ──
+  //
+  // CodeArts 不在 catalog.json 里、也不在 WB Proxy 的 /v1/models 里——它是 DSH
+  // 内置的独立渠道插件，通过 llm 服务注册自己并提供 13 个模型。不把它当来源，
+  // 它的接口就会被错判成「历史调用痕迹」。
+  {
+    const realFetch = globalThis.fetch
+    const home = path.join(tmpHome, 'llm-home')
+    fs.mkdirSync(path.join(home, 'our-free-model'), { recursive: true })
+    fs.mkdirSync(path.join(home, 'channel-pack'), { recursive: true })
+    fs.writeFileSync(path.join(home, 'our-free-model', 'catalog.json'),
+      JSON.stringify({ version: 1, at: Date.now(), entries: [], sealIds: [], kiloRows: [] }))
+    fs.writeFileSync(path.join(home, 'channel-pack', 'state.json'), JSON.stringify({ accounts: [] }))
+    process.env.DSH_HOME = home
+    // 网关探不到：这一组专测 llm 这条路，别让探测结果混进来。
+    globalThis.fetch = async () => { throw new Error('offline') }
+
+    /** 造一个 llm 服务替身；null 表示这个 provider 问不出清单。 */
+    const makeLlm = table => {
+      const asked = []
+      return {
+        asked,
+        listProviders: () => Object.keys(table).map(id => ({ id, name: id })),
+        async listModels(provider) {
+          asked.push(provider)
+          const ids = table[provider]
+          if (ids === null) throw new Error(`provider ${provider} unavailable`)
+          return (ids ?? []).map(id => ({ provider, id, name: id }))
+        },
+      }
+    }
+
+    try {
+      // 20a. llm 声明的接口必须算 declared:true；问不出的来源一条不许动。
+      {
+        const llm = makeLlm({ codearts: ['deepseek-v4.1-flash', 'kimi-k3'], qianwen: null })
+        const holder = createFakeCtx()
+        holder.ctx.inject = (services, callback) => {
+          if (Array.isArray(services) && services.includes('llm')) {
+            callback({ get: name => (name === 'llm' ? llm : undefined) })
+          }
+          return () => {}
+        }
+        const inst = plugin.apply(holder.ctx, {})
+        inst.runtime.upsertEndpoint('codearts', 'deepseek-v4.1-flash', { lane: 'channel' })
+        inst.runtime.upsertEndpoint('codearts', 'never-declared', { lane: 'channel' })
+        inst.runtime.upsertEndpoint('qianwen', 'some-model', { lane: 'channel' })
+        await inst.runtime.syncCatalog()
+        const status = inst.runtime.buildStatus()
+
+        const declaredRow = status.endpoints.find(row => row.model === 'deepseek-v4.1-flash')
+        assert.equal(declaredRow.declared, true,
+          'llm 服务里某个来源声明的接口必须算 declared:true——它确实提供了这个接口')
+        const traceRow = status.endpoints.find(row => row.model === 'never-declared')
+        assert.equal(traceRow.declared, false,
+          '同一来源没声明的接口仍是痕迹，不能因为来源在线就整片放过')
+        const failedRow = status.endpoints.find(row => row.provider === 'qianwen')
+        assert.equal(failedRow.declared, false,
+          '问不出清单的来源不能凭空算它声明过什么')
+        assert.ok(llm.asked.includes('codearts') && llm.asked.includes('qianwen'),
+          '每个注册进 llm 的 provider 都要问一次，不能只问认识的那几个')
+      }
+
+      // 20b. 空清单按失败处理：网关/服务没就绪 ≠ 这个来源真的不提供任何接口。
+      {
+        const llm = makeLlm({ codearts: [] })
+        const holder = createFakeCtx()
+        holder.ctx.inject = (services, callback) => {
+          if (Array.isArray(services) && services.includes('llm')) {
+            callback({ get: name => (name === 'llm' ? llm : undefined) })
+          }
+          return () => {}
+        }
+        const inst = plugin.apply(holder.ctx, {})
+        inst.runtime.upsertEndpoint('codearts', 'declared-before', { lane: 'channel' })
+        await inst.runtime.syncCatalog()
+        const status = inst.runtime.buildStatus()
+        const row = status.endpoints.find(item => item.model === 'declared-before')
+        assert.equal(row.declared, false,
+          '空清单不能当成「来源什么都没提供」——那会把接口误判成痕迹')
+        // 只断言 declared 不够：空 Set 和 null 在「声明」这一步都等于什么都没声明，
+        // 因此把空清单当成「核对成功、报了 0 个接口」照样能让上面那条通过。
+        // 真正的区分在这里——报告必须记成「没答上来」。
+        const probe = (status.reconcile?.probes ?? []).find(item => item.provider === 'codearts')
+        assert.ok(probe !== undefined,
+          '每个问过的来源都要出现在核对报告里，否则面板说不清谁核对过')
+        assert.equal(probe.ok, false,
+          '空清单要在报告里记成「没答上来」，不能记成「核对成功、清理 0 条」')
+      }
+
+      // 20c. llm 服务不存在时同步照常完成，一条都不许删。
+      {
+        const holder = createFakeCtx()
+        holder.ctx.inject = () => () => {}
+        const inst = plugin.apply(holder.ctx, {})
+        inst.runtime.upsertEndpoint('codearts', 'survives', { lane: 'channel' })
+        await inst.runtime.syncCatalog()
+        const row = inst.runtime.buildStatus().endpoints.find(item => item.model === 'survives')
+        assert.ok(row !== undefined, 'llm 服务缺席时接口清单必须原样保留')
+        assert.equal(row.declared, false, '没有来源可问时只能标「未核对」')
+      }
     } finally {
       globalThis.fetch = realFetch
       process.env.DSH_HOME = tmpHome

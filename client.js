@@ -194,6 +194,12 @@ window.__ModuleLoader__.load({
 .ofmq-group-title { font-size:var(--ofmq-fs-title,13px); font-weight:600; }
 .ofmq-group-note { font-size:var(--ofmq-fs-meta,11px); opacity:.6;
   font-variant-numeric:tabular-nums; }
+/* 这个来源声明提供的接口名。一个来源一组，组里先看到「我提供哪些」再去谈额度。 */
+.ofmq-source-models { font-size:var(--ofmq-fs-meta,11px); opacity:.5;
+  line-height:1.5; word-break:break-all; }
+.ofmq-source-more { opacity:.8; }
+/* 失效渠道里第二个及以后的来源，与自己上一组隔开，避免读成一整块。 */
+.ofmq-dead-item { margin-top:var(--ofmq-block,16px); }
 
 /* 领取/刷新的结果可能多行（每个账户一行），保留换行 */
 .ofmq-toast { font-size:var(--ofmq-fs-meta,11px); white-space:pre-line; opacity:.85; }
@@ -833,13 +839,47 @@ window.__ModuleLoader__.load({
                 account,
                 gain: credits.gains[account.uid],
               }))))
-      const ofmGroup = group('Our Free Model',
-        liveCards.length === 0 ? '' : `${liveCards.length} ${t('个渠道', 'channels')}`,
-        channelList)
+      /**
+       * 一个来源一组。来源就是 provider：CodeArts、TRAE、Loomy 各自是一套账号
+       * 体系，也各自声明自己的接口，把它们塞进同一个叫「Our Free Model」的组里，
+       * 标题说的和内容根本不是一回事——codearts 的凭证 2026-10-27 就过期了，却
+       * 长得像 OFM 名下的渠道，用户看不出「谁提供服务、谁暂时登不上」。
+       */
+      const sourceGroupOf = (card, dead) => {
+        const note = [
+          card.declaredModels > 0
+            ? `${card.declaredModels} ${t('个接口', 'endpoints')}`
+            : t('来源清单未核对', 'declarations unavailable'),
+          card.expiredAccounts > 0
+            ? t(`${card.expiredAccounts} 个账号凭证已过期`, `${card.expiredAccounts} expired`)
+            : '',
+        ].filter(text => text !== '').join(' · ')
+        // 声明了哪些接口，直接列出来。只报「13 个接口」等于让人再去别处数。
+        const ids = Array.isArray(card.declaredModelIds) ? card.declaredModelIds : []
+        const shown = ids.slice(0, 12)
+        const modelLine = ids.length === 0
+          ? null
+          : createElement('div', { className: 'ofmq-source-models' },
+              ...shown.map((id, index) => createElement('span', { key: id },
+                index === 0 ? id : ` · ${id}`)),
+              ids.length > shown.length
+                ? createElement('span', { className: 'ofmq-source-more' }, ` +${ids.length - shown.length}`)
+                : null)
+        return group(card.displayName || card.provider, note,
+          createElement('div', { className: 'ofmq-list' },
+            createElement(ChannelCard, { key: card.provider, card }),
+            modelLine))
+      }
+      const sourceGroups = liveCards.length === 0
+        ? [group(t('渠道账号', 'channel accounts'), '', channelList)]
+        : liveCards.map(card => sourceGroupOf(card, false))
       // 失效渠道：凭证全过期。默认收起，但必须留在页面上——静默删掉等于替用户
       // 假装这台机器从没登录过 codearts，那比显示一行过期更难查。
-      const deadList = deadCards.length === 0 ? null : createElement('div', { className: 'ofmq-list' },
-        deadCards.map(card => createElement(ChannelCard, { key: card.provider, card })))
+      const deadList = deadCards.length === 0 ? null : createElement('div', null,
+        ...deadCards.map((card, index) => createElement('div', {
+          key: card.provider,
+          className: index === 0 ? '' : 'ofmq-dead-item',
+        }, sourceGroupOf(card, true))))
       const providerGroup = group(t('已填入的提供商 API 密钥', 'provider API keys'),
         `${credits.llmItems.length + credits.providerItems.length} ${t('项', 'items')}`,
         createElement(Providers, { dsh: credits.llmItems, subs: credits.providerItems }))
@@ -1032,8 +1072,9 @@ window.__ModuleLoader__.load({
           : null,
         warn,
         wbGroup,
-        ofmGroup,
-        // 失效渠道紧跟在 OFM 渠道组下面：它属于同一件事的另一半（登录过、
+        // 每个来源一组，顺序即后端排好的优先级（有额度的在前、官方计费路由沉底）。
+        ...sourceGroups,
+        // 失效渠道紧跟在这些来源组下面：它属于同一件事的另一半（登录过、
         // 但凭证过期了），放到页面尾部会让人以为是别的东西。
         deadList === null ? null : fold(showDead, () => setShowDead(value => !value),
           t('已失效渠道', 'retired channels'), `${deadCards.length} ${t('个', 'items')}`, [deadList]),

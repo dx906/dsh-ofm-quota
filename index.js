@@ -511,6 +511,16 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
   /** provider -> { accounts, enabled, nickname, expiresAt }，用于判断车道是否可用。 */
   const providerAccounts = new Map()
   /**
+   * llm 服务所在的 scoped ctx（`attachAgentHooks` 拿到的那个）。
+   *
+   * 为什么需要：面板上「来源」这个概念，以前只能靠 `catalog.json` 与 WB Proxy
+   * 的 `/v1/models` 这两个本机文件/端口来兑现。但 DSH 里每个注册进 llm 服务的
+   * provider 都是**平级的来源**，它自己 `listModels()` 报出来的才是它「声明提供」
+   * 的接口。CodeArts 就是这样：它不在任何文件清单里，却实打实提供 13 个模型，
+   * 没这条通路就只能被当成「历史调用痕迹」。
+   */
+  let llmScope = null
+  /**
    * `provider -> Set<model>`：各个来源**自己声明**提供的接口。
    *
    * 只放内存，不落盘：它是「此刻」的事实，每次 syncCatalog 重算。落盘反而会让
@@ -1036,6 +1046,24 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
     } catch (error) {
       reconcile = { at: Date.now(), probes: [], removed: [], reason: messageOf(error) }
     }
+    // llm 服务里的每个 provider 同样是来源，而且是最权威的那类：它自己报清单。
+    // CodeArts 就是从这条路进来的——它不在 catalog.json 里、也不在 WB Proxy 的
+    // 21 个里，但确实声明提供 13 个接口，按「来源声明」语义它们就该在主清单里。
+    try {
+      const llm = await collectLlmDeclarations()
+      for (const [provider, ids] of llm.declared) {
+        if (ids === null || ids === undefined) continue
+        for (const model of ids) declare(provider, model)
+      }
+      // 服务这条路也要进同一份核对报告。只统计 HTTP 探测的话，CodeArts 这类
+      // 来源永远显得「未核对」，用户看不出它到底答了没有、报了几个接口。
+      reconcile = {
+        ...(reconcile ?? { at: Date.now(), removed: [] }),
+        probes: [...(reconcile?.probes ?? []), ...llm.probes],
+      }
+    } catch (error) {
+      logger.warn?.(`[ofm-quota] llm declarations unavailable: ${messageOf(error)}`)
+    }
     // 声明表只放内存：它是「此刻」的事实，每次同步重算。落盘反而会让重启后的
     // 第一屏读到上一次的旧清单，把已经消失的接口又显示回来。
     declaredModels.clear()
@@ -1068,6 +1096,63 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
    * （`channel-pack/state.json` 只有账号，没有模型），因此**一律不删**，
    * 只在状态里标 unverified——「查不到」不等于「不存在」。
    */
+  /**
+   * 问 llm 服务：现在注册了哪些 provider，每个 provider 又**声明**提供哪些接口。
+   *
+   * 返回 `Map<provider, Set<model> | null>`。`null` 表示这个来源没答上来
+   * （服务不在、`listModels` 抛错、或报了空清单）——空清单按失败处理，理由同
+   * `fetchModelIds`：网关没就绪 ≠ 真的一个模型都不提供。查不到就一条不删，
+   * 只在状态里标「未核对」，绝不按猜测清理。
+   *
+   * 为什么走服务而不是读文件：`channel-pack/state.json` 里只有账号，没有模型，
+   * 于是 CodeArts 这类来源以前只能靠「被调用过」才在面板上出现。但它的适配器
+   * 自己知道清单（`getModels: () => buildModels()` 直接读内存目录、不发网络
+   * 请求），`listModels` 问一句就能拿到——这才是「来源自己声明」的本义。
+   */
+  async function collectLlmDeclarations() {
+    const result = new Map()
+    // 每个来源这次的核对结果，与 HTTP 探测共用同一种形状（`ok` / `count`），
+    // 好让面板把两类来源放在同一句话里报数。
+    const probes = []
+    const llm = llmScope?.get?.('llm') ?? llmScope?.llm ?? null
+    if (llm === null || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') {
+      return { declared: result, probes }
+    }
+    let providers = []
+    try {
+      providers = llm.listProviders()
+    } catch (error) {
+      logger.warn?.(`[ofm-quota] listProviders failed: ${messageOf(error)}`)
+      return { declared: result, probes }
+    }
+    for (const info of Array.isArray(providers) ? providers : []) {
+      const provider = typeof info?.id === 'string' ? info.id : ''
+      if (provider === '') continue
+      try {
+        const models = await llm.listModels(provider)
+        const ids = new Set()
+        for (const model of Array.isArray(models) ? models : []) {
+          const id = typeof model?.id === 'string' ? model.id : ''
+          if (id !== '') ids.add(id)
+        }
+        // 空清单 = 这个来源这次没答上来，不能拿它当「一个模型都没有」去删条目。
+        const answered = ids.size > 0
+        result.set(provider, answered ? ids : null)
+        probes.push({
+          provider,
+          ok: answered,
+          count: ids.size,
+          note: answered ? '' : '来源没有报出任何接口',
+        })
+      } catch (error) {
+        logger.warn?.(`[ofm-quota] listModels(${provider}) failed: ${messageOf(error)}`)
+        result.set(provider, null)
+        probes.push({ provider, ok: false, count: 0, note: messageOf(error) })
+      }
+    }
+    return { declared: result, probes }
+  }
+
   const SOURCE_PROBES = Object.freeze({
     'wb-proxy': 'http://127.0.0.1:8788/v1',
     'wb-proxy-vision': 'http://127.0.0.1:8788/v1',
@@ -1538,6 +1623,10 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
   }
 
   function attachAgentHooks(parent) {
+    // 同一个 scoped ctx 既装钩子，也是之后问「有哪些来源、各自提供哪些接口」的
+    // 入口（`collectLlmDeclarations`）。存下来而不是另开一次 inject：服务按
+    // isolate 键取，这里拿到的才是真正挂着 provider 适配器的那个作用域。
+    llmScope = parent
     const disposers = []
 
     // 0) 用量检测：`llm/stream` 是 waterfall，包一层就能看到每次真实调用的
@@ -2293,10 +2382,16 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
     // 来源自己声明的接口数（面板主清单里真正露面的那些）。与 modelCount 分开：
     // modelCount 是索引里的全部条目（含调用痕迹），declaredCount 才是「来源说它有」。
     const declaredCount = new Map()
+    // provider -> 声明过的模型 id。面板上每个来源要能直接列出「我提供哪些接口」，
+    // 光给个数（declaredModels）只能说明有 13 个，说不出是哪 13 个。
+    const declaredIds = new Map()
     for (const row of allRows) {
       modelCount.set(row.provider, (modelCount.get(row.provider) ?? 0) + 1)
       if (row.declared === true) {
         declaredCount.set(row.provider, (declaredCount.get(row.provider) ?? 0) + 1)
+        const list = declaredIds.get(row.provider) ?? []
+        list.push(row.model)
+        declaredIds.set(row.provider, list)
       }
     }
     const cards = []
@@ -2362,6 +2457,8 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
         models: modelCount.get(provider) ?? 0,
         /** 其中「来源自己声明提供」的条数；0 表示这个来源本机无法核对清单。 */
         declaredModels: declaredCount.get(provider) ?? 0,
+        /** 声明过的模型 id（排序）。面板按来源分组时直接列出这些名字。 */
+        declaredModelIds: (declaredIds.get(provider) ?? []).slice().sort(),
       })
     }
     return cards.sort((a, b) => {

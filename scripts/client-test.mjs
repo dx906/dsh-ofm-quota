@@ -408,10 +408,14 @@ if (typeof summarizeKpi !== 'function') throw new Error('client 必须暴露 sum
 
   const tree2 = mainSection().props.children.type({ visible: true })
   const groupTitles = findAll(tree2, 'ofmq-group-title').map(node => textOf(node))
-  assert(groupTitles.length === 3, `来源分组必须正好三组，实际 ${JSON.stringify(groupTitles)}`)
+  // 一个来源一组：WB Proxy → 各渠道来源 → 已填入的密钥。中间那段的组数取决于
+  // 本机登录了几个渠道，所以只能断言「至少一组」，不能钉死成 3。
+  assert(groupTitles.length >= 3,
+    `至少三组（WB Proxy / 渠道来源 / 密钥），实际 ${JSON.stringify(groupTitles)}`)
   assert(groupTitles[0].includes('WB Proxy'), `第一组应是 WB Proxy 账户，实际 ${groupTitles[0]}`)
-  assert(groupTitles[1].includes('Our Free Model'), `第二组应是 Our Free Model 渠道，实际 ${groupTitles[1]}`)
-  assert(/密钥|keys/i.test(groupTitles[2]), `第三组应是已填入的提供商 API 密钥，实际 ${groupTitles[2]}`)
+  assert(/密钥|keys/i.test(groupTitles[groupTitles.length - 1]),
+    `最后一组应是已填入的提供商 API 密钥，实际 ${groupTitles[groupTitles.length - 1]}`)
+  assert(groupTitles.slice(1, -1).length >= 1, 'WB Proxy 与密钥之间必须至少有一个渠道来源组')
 }
 
 // ── P1 打磨：悬停反馈只给真能点的东西、字号不落半像素、版面不抖 ──────
@@ -497,20 +501,42 @@ if (typeof summarizeKpi !== 'function') throw new Error('client 必须暴露 sum
     '渠道卡要先分出「可用」的一摞，判据用后端算好的 enabled')
   assert(source.includes('const deadCards = channelCards.filter(card => card.enabled === false)'),
     '凭证全过期的渠道必须单独分出来；codearts 三个账号早就过期了，不能混在主清单里')
-  assert(source.includes('liveCards.map(card => createElement(ChannelCard'),
-    '主渠道清单只渲染可用渠道')
+  assert(source.includes('liveCards.map(card => sourceGroupOf(card, false))'),
+    '主渠道清单只渲染可用渠道，并且一个来源一组')
   assert(source.includes("t('已失效渠道', 'retired channels')"),
     '失效渠道要有一个明确的折叠组，而不是静默消失——用户得能看见它为什么没了')
   assert(source.includes('const [showDead, setShowDead] = useState(false)'),
     '失效渠道默认收起：过期的东西不该占首屏，但不能不给入口')
   assert(source.includes("${liveCards.length} ${t('个渠道', 'channels')}"),
     '总额度卡报的渠道数必须是可用渠道数')
-  assert(source.includes('deadCards.map(card => createElement(ChannelCard'),
+  assert(source.includes('...deadCards.map((card, index) => createElement('),
     '失效渠道必须真的渲染出来；只留一个标题、卡片不画，等于静默删掉')
   assert(source.includes('fold(showDead,'),
     '失效渠道要挂在折叠组上才有入口，否则收起来就再也打不开了')
   assert(source.includes('个凭证已过期'),
     '总额度卡要另注还有几个渠道的凭证过期了，不能只报一个偏小的数')
+}
+
+// ── 按来源分组：CodeArts 这类来源必须与 Our Free Model 平级，各占一组 ────
+//
+// CodeArts 不在 catalog.json 里、也不在 WB Proxy 的 21 个里，它是 DSH 内置的
+// 独立渠道插件，自己声明 13 个接口。上一版把 5 个来源的卡全塞进一个叫
+// 「Our Free Model」的组，标题和内容不是一回事。
+{
+  assert(source.includes('const sourceGroupOf = (card, dead) =>'),
+    '一个来源一组必须由一个函数统一生成，否则各来源的样子会漂移')
+  assert(source.includes("card.displayName || card.provider"),
+    '组标题要用后端给的渠道名（华为云 CodeArts 等），不能直接把 provider id 摆上桌')
+  assert(source.includes('card.declaredModels > 0'),
+    '来源未核对清单时必须如实标注，不能假装它提供了 0 个接口')
+  assert(source.includes('card.declaredModelIds'),
+    '组里要能列出「这个来源提供哪些接口」，只报个数等于让人再去别处数')
+  assert(source.includes("'ofmq-source-models'"),
+    '接口名要有自己的样式，混在额度行里读不出层次')
+  assert(source.includes('...sourceGroups'),
+    '来源组必须真的展开进页面；只算不渲染等于没做')
+  assert(source.includes("t('渠道账号', 'channel accounts')"),
+    '没有可用渠道时要给一句人话，而不是直接空白')
 }
 
 console.log('client-test PASS')
