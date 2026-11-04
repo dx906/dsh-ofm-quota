@@ -206,27 +206,25 @@ const findAll = (node, className, out = []) => {
   return out
 }
 
+// 主面板现在只有一个孩子，props.children 因此是标量而不是数组。
+const mainSection = () => {
+  const kids = creditsPanel({}).props.children
+  return Array.isArray(kids) ? kids[0] : kids
+}
+
 {
   const tree = creditsPanel({})
   assert(tree.props?.className === 'ofmq-main', `主面板容器类名不符：${tree.props?.className}`)
-  // 结构：main > [sec.quota > QuotaPanel, sep, sec.credits > Dashboard]
-  const kids = tree.props.children
-  assert(Array.isArray(kids) && kids.length === 3, `主面板必须恰好三段（额度/分隔/积分），实际 ${kids?.length}`)
+  // 结构：main > sec.quota > QuotaPanel —— 一个版面只有一个主人。
+  // 上一版是 [额度面板, 分隔线, 积分 Dashboard] 三段硬拼，于是 OFM 的段标题落在
+  // 自己渠道卡下面、可用余量画两遍、「刷新」出现在三个地方。
+  const kids = Array.isArray(tree.props.children) ? tree.props.children : [tree.props.children]
+  assert(kids.length === 1, `主面板必须只有一个孩子，实际 ${kids.length}`)
   const quotaSec = kids[0]
-  const creditsSec = kids[2]
   assert(quotaSec.props?.className === 'ofmq-main-sec ofmq-main-sec-quota',
-    `第一段类名不符：${quotaSec.props?.className}`)
+    `面板段类名不符：${quotaSec.props?.className}`)
   assert(quotaSec.props.children?.type?.name === 'QuotaPanel',
-    `第一段必须是接口额度面板，实际 ${quotaSec.props.children?.type?.name}`)
-  assert(kids[1].props?.className === 'ofmq-main-sep', '两段之间必须有分隔线')
-  assert(creditsSec.props?.className === 'ofmq-main-sec ofmq-main-sec-credits',
-    `第三段类名不符：${creditsSec.props?.className}`)
-  assert(creditsSec.props.children?.type?.name === 'Dashboard',
-    `第三段必须是积分面板，实际 ${creditsSec.props.children?.type?.name}`)
-
-  const dashTree = creditsSec.props.children.type({})
-  assert(findAll(dashTree, 'crh-root').length > 0, 'Dashboard 首帧必须画出根节点（数据未到也不能崩）')
-  assert(findAll(dashTree, 'crh-root')[0].props.ref !== undefined, 'Dashboard 根节点必须带 ref 以供高度兜底')
+    `面板段必须是额度与积分面板，实际 ${quotaSec.props.children?.type?.name}`)
 }
 
 {
@@ -287,16 +285,22 @@ if (typeof summarizeKpi !== 'function') throw new Error('client 必须暴露 sum
   assert(fresh.balanceStale === false, '1 分钟前读到的余额不算陈旧')
 }
 
-// ── 首屏结构：数据未到时不画 0，低频内容必须收进折叠组 ─────────
+// ── 首屏结构：总额度卡打头，来源分组，低频内容收进折叠组 ───────
 {
-  const quotaEl = creditsPanel({}).props.children[0].props.children
+  const quotaEl = mainSection().props.children
   const tree = quotaEl.type({ visible: true })
-  assert(findAll(tree, 'ofmq-kpi').length === 0, '数据未到不得先画 0 余额')
-  assert(findAll(tree, 'ofmq-fold').length === 3,
-    `低频内容应恰好收成 3 个折叠组，实际 ${findAll(tree, 'ofmq-fold').length}`)
-  const folds = findAll(tree, 'ofmq-fold').map(node => textOf(node).slice(0, 12))
-  assert(folds.some(text => text.includes('兜底')) || folds.some(text => text.includes('fallback')),
-    `必须有「兜底与自动切换」折叠组，实际 ${JSON.stringify(folds)}`)
+  assert(findAll(tree, 'ofmq-total').length === 1,
+    `首屏必须恰好一张总额度卡，实际 ${findAll(tree, 'ofmq-total').length}`)
+  assert(findAll(tree, 'ofmq-group').length === 3,
+    `三个来源应各成一组，实际 ${findAll(tree, 'ofmq-group').length}`)
+  assert(findAll(tree, 'ofmq-fold').length === 2,
+    `低频内容应恰好收成 2 个折叠组，实际 ${findAll(tree, 'ofmq-fold').length}`)
+  const folds = findAll(tree, 'ofmq-fold').map(node => textOf(node).slice(0, 14))
+  assert(folds.some(text => text.includes('用量')) && folds.some(text => text.includes('多车道')),
+    `两个折叠组应是「用量与趋势」「多车道与切换」，实际 ${JSON.stringify(folds)}`)
+  // 「兜底、刷新与切换」整组删除：兜底去向进了「多车道与切换」，刷新进了页头工具栏。
+  assert(!folds.some(text => text.includes('兜底')),
+    `「兜底、刷新与切换」是重复功能，必须整组删除，实际 ${JSON.stringify(folds)}`)
 }
 
 // ── 第 1 步（纯 CSS）：一条流只能有一个左边缘、一套按钮度量 ────
@@ -315,8 +319,12 @@ if (typeof summarizeKpi !== 'function') throw new Error('client 必须暴露 sum
     '.ofmq-main 必须用 gutter token 撑左右内距')
   assert(near('.ofmq-main .ofmq-root {').includes('gap:var(--ofmq-block'),
     '纵向节奏应交给 --ofmq-block')
-  assert(/\.ofmq-main \.ofmq-btn,\s*\.ofmq-main-sec-credits \.crh-btn/.test(source),
-    '两段按钮必须共用同一条度量规则')
+  // 一条流里只剩一套按钮度量：积分段的 .crh-btn 联选择器随 Dashboard 一起退场，
+  // 它当初存在的理由是「两段按钮一个 22px 一个 30px」——现在只有一个段。
+  assert(near('.ofmq-main .ofmq-btn {').includes('padding:5px 10px'),
+    '按钮度量必须统一为 5px 10px')
+  assert(!source.includes('.ofmq-main-sec-credits'),
+    '积分半身不再自己画一屏，-credits 的父选择器应已删除')
   // 状态色：一个语义只留一个变量名与一个 fallback
   for (const dead of ['dsw-alias-warning', 'dsw-alias-label-error', '#3ba55c',
     '#ffba42', 'dsw-alias-state-warn,']) {
@@ -345,57 +353,65 @@ if (typeof summarizeKpi !== 'function') throw new Error('client 必须暴露 sum
   assert(foldBody.includes("type: 'button'"), '折叠头 button 必须声明 type=button')
   assert(foldBody.includes("'aria-expanded'"), '折叠头必须带 aria-expanded')
 
-  const tree = creditsPanel({}).props.children[0].props.children.type({ visible: true })
+  const tree = mainSection().props.children.type({ visible: true })
   const heads = findAll(tree, 'ofmq-section ofmq-fold-head')
-  assert(heads.length === 3, `空数据下也该渲染 3 个折叠头，实际 ${heads.length}`)
+  assert(heads.length === 2, `空数据下也该渲染 2 个折叠头，实际 ${heads.length}`)
   assert(heads.every(head => head.type === 'button'), '折叠头渲染出来必须是 button 元素')
   assert(heads.every(head => head.props['aria-expanded'] === 'false'),
     '默认收起时 aria-expanded 必须是 false')
 }
 
-// ── 第 3 步：单位不挤数字、刷新按钮退到折叠组、计数只说一遍 ────
+// ── 计数只说一遍 ────────────────────────────────────────────
 {
-  // 单位移进标签：320px 侧栏下第一格内容区约 84px，而「12.4k credits」要 93px，
-  // 并排时被省略号吃掉的是数字本身——三块指标里最该读的那个数。
-  const tileAt = source.indexOf('const kpiTile = (label, unit, value, foot, tone)')
-  assert(tileAt >= 0, '找不到 kpiTile：单位应作为第二个参数、渲染进标签')
-  // 用函数边界而不是固定字符窗口：窗口太短会让断言静默空转（写这段时踩过）。
-  const kpiAt = source.indexOf('const kpi = status === null', tileAt)
-  assert(kpiAt > tileAt, '找不到 kpiTile 的结束边界')
-  const tileBody = source.slice(tileAt, kpiAt)
-  assert(tileBody.includes("'ofmq-kpi-unit'"), '单位必须渲染成 ofmq-kpi-unit')
-  assert(!tileBody.includes("createElement('small'"), '单位不得再跟数字并排')
-  assert(source.includes('grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr)'),
-    'KPI 网格必须允许列收缩（minmax(0,…)），否则单位会把数字挤出格子')
-
-  // 计数只说一遍：标题行的 8/47 徽标与 KPI 是同一组数，两处都写等于催人比对。
+  // 计数只说一遍：标题行的 8/47 徽标与总额度卡是同一组数，两处都写等于催人比对。
   assert(!source.includes('ofmq-badge'), '标题行计数徽标应已删除')
   const freshAt = source.indexOf('const fresh = status === null')
   assert(freshAt >= 0, '找不到新鲜度行')
-  const freshEnd = source.indexOf('// ── 首屏三块指标', freshAt)
+  const freshEnd = source.indexOf('const fallbackRow', freshAt)
   assert(freshEnd > freshAt, '找不到新鲜度行的结束边界')
   assert(!source.slice(freshAt, freshEnd).includes('totals?.endpoints'),
-    '新鲜度行不得再重复接口条数（KPI 已报）')
+    '新鲜度行不得再重复接口条数（总额度卡已报）')
 
-  // 求不出总和时，标签必须承认它报的是渠道数，不能站在「可用余额」的位置上。
-  assert(source.includes("t('渠道数', 'channels')"), '求不出总和时标签应写「渠道数」')
+  // 取不到合计时给破折号：0 表示「刚好用完」，跟「不知道」是两回事。
+  assert(source.includes("totalRemain === null ? '—' : formatNumber(totalRemain)"),
+    '取不到合计时必须显示 —，不许拿 0 顶替')
+  // 合计用服务端给的数字，不在前端把混单位的余额加起来。
+  assert(!source.includes('kpiData.total'), '总额度不得由前端求和冒充')
+}
 
-  // 手动刷新退到折叠组：它是最低频动作，不占首屏标题行。
+// ── 第 4 步：工具栏在右上、总额度卡带来源小字、按来源分三组 ──────
+{
   const headAt = source.indexOf('const head = createElement')
-  const headBody = source.slice(headAt, source.indexOf('const refreshButtons'))
-  assert(!headBody.includes("postJson('sync')"), '「同步」按钮不应再占标题行')
-  assert(!headBody.includes("postJson('balances')"), '「刷新余额」按钮不应再占标题行')
-  const controlsAt = source.indexOf('const controls = status === null')
-  const controlsEnd = source.indexOf('const channelCards = Array.isArray', controlsAt)
-  assert(controlsEnd > controlsAt, '找不到 controls 的结束边界')
-  const controlsBody = source.slice(controlsAt, controlsEnd)
-  assert(controlsBody.includes("'ofmq-actions'"), '折叠组里必须有手动刷新区')
-  assert(controlsBody.includes('refreshButtons'), '折叠组必须真的渲染那两个按钮')
+  assert(headAt >= 0, '找不到 QuotaPanel 的 head')
+  const headEnd = source.indexOf('const channelCards = Array.isArray', headAt)
+  assert(headEnd > headAt, '找不到 head 的结束边界')
+  const headBody = source.slice(headAt, headEnd)
+  assert(headBody.includes("'ofmq-toolbar'"), '刷新/领取/自动切换必须收进页头工具栏')
+  assert(headBody.includes("postJson('sync')"), '刷新必须是工具栏上的一个动作')
+  assert(headBody.includes('credits.claim()'), '领取积分必须是工具栏上的一个按钮')
+  assert(headBody.includes('autoSwitch'), '自动切换开关必须在工具栏里')
+  // 反过来：这些动作不许再散落到下半页。
+  assert(!source.includes('const refreshButtons'), '「同步/刷新余额」两个按钮应已并入工具栏')
+  assert(!source.includes('const controls = status === null'), '「兜底、刷新与切换」折叠组应整组删除')
 
-  const tree = creditsPanel({}).props.children[0].props.children.type({ visible: true })
-  const foldTexts = findAll(tree, 'ofmq-fold').map(node => textOf(node).slice(0, 14))
-  assert(foldTexts.some(text => text.includes('兜底')),
-    `第一组标题应仍以「兜底」开头，实际 ${JSON.stringify(foldTexts)}`)
+  // 从合计的取值开始切：来源小字（WB Proxy X · OFM Y）在卡片之前拼好，
+  // 只从 `const totalCard` 切会把它整段漏掉。
+  const totalAt = source.indexOf('const totalRemain = asNum(')
+  assert(totalAt >= 0, '找不到总额度卡的取值段')
+  const totalEnd = source.indexOf('const group = (title, note, children)', totalAt)
+  assert(totalEnd > totalAt, '找不到总额度卡的结束边界')
+  const totalBody = source.slice(totalAt, totalEnd)
+  assert(totalBody.includes("'ofmq-total-src'"), '总额度卡必须用小字写明各来源的总额')
+  assert(totalBody.includes('WB Proxy') && totalBody.includes('OFM'),
+    '来源小字必须点名 WB Proxy 与 OFM')
+  assert(totalBody.includes("'ofmq-total-meta'"), '总额度卡还该有一行渠道/接口/今日调用')
+
+  const tree2 = mainSection().props.children.type({ visible: true })
+  const groupTitles = findAll(tree2, 'ofmq-group-title').map(node => textOf(node))
+  assert(groupTitles.length === 3, `来源分组必须正好三组，实际 ${JSON.stringify(groupTitles)}`)
+  assert(groupTitles[0].includes('WB Proxy'), `第一组应是 WB Proxy 账户，实际 ${groupTitles[0]}`)
+  assert(groupTitles[1].includes('Our Free Model'), `第二组应是 Our Free Model 渠道，实际 ${groupTitles[1]}`)
+  assert(/密钥|keys/i.test(groupTitles[2]), `第三组应是已填入的提供商 API 密钥，实际 ${groupTitles[2]}`)
 }
 
 console.log('client-test PASS')

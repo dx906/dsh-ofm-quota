@@ -122,108 +122,74 @@ window.__ModuleLoader__.load({
   font-variant-numeric:tabular-nums; }
 .ofmq-err { font-size:11px; opacity:.7; color:var(--dsw-alias-state-error-primary,#e05252); }
 .ofmq-kv { display:flex; justify-content:space-between; gap:8px; font-size:11px; opacity:.75; }
-.ofmq-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
-.ofmq-actions-label { font-size:11px; opacity:.62; }
-.ofmq-switch { display:flex; align-items:center; gap:6px; font-size:11.5px; opacity:.85; }
-.ofmq-switch input { accent-color:var(--dsw-alias-state-success-primary,#4caf72); }
-
-/* ── 统一 tab 的分段导航 ─────────────────────────────────────────
-   右侧栏只有 300–420px 宽：两个原入口（接口额度 / 积分与面板）如果上下堆叠，
-   核心的额度视图会被一屏以外的东西推走，所以做成分段切换而不是长页面。 */
-.ofmq-unified { display:flex; flex-direction:column; min-width:0; }
-.ofmq-seg { display:flex; gap:4px; padding:6px 8px 2px; }
-.ofmq-segbtn { border:1px solid transparent; background:transparent; color:inherit;
-  font:inherit; font-size:11.5px; line-height:18px; padding:2px 10px; border-radius:999px;
-  cursor:pointer; opacity:.6; transition:opacity 120ms ease, background 120ms ease; }
-.ofmq-segbtn:hover { opacity:.9; }
-.ofmq-segbtn.on { opacity:1; border-color:var(--dsw-alias-border-l1,rgba(255,255,255,.16));
-  background:color-mix(in srgb, currentColor 7%, transparent); }
-.ofmq-pane { display:flex; flex-direction:column; min-width:0; }
-
-/* 积分段在半身里本来是整页 main 面板（自己撑满高度、自己内部滚动、顶部留 28px
-   给宿主标题栏）。搬进 main 面板后不再自己撑满——高度由下面的分栏规则分配。 */
-.ofmq-pane .crh-root { height:auto !important; max-height:none !important; overflow:visible; }
-.ofmq-pane .crh-scroll { overflow:visible; padding:10px 8px 12px; gap:14px; }
+/* 自动切换开关与工具栏里的按钮同族；accent 用品牌色，状态绿留给状态 */
+.ofmq-switch { display:flex; align-items:center; gap:6px; font-size:11px; opacity:.85; }
+.ofmq-switch input { accent-color:var(--dsw-alias-brand-primary,#4f6ef7); }
 
 /* ── 左侧栏 main 面板 ───────────────────────────────────────────
-   主区整页，**一条滚动流**：接口额度在上，WB Proxy 账户与密钥在下。
-   不再分栏、不再各滚各的——两个滚动区外加两处都列着同一批渠道，
-   看上去就是两个功能被硬拼在一起。它们本来就是一件事：
-   上面是「这些渠道还剩多少」，下面是「这堆余额来自哪个账户、怎么领」。 */
+   主区整页，**一条滚动流**：页头工具栏 → 总额度卡 → 三组来源 → 两个折叠组。
+   版面只有一个主人（QuotaPanel）；积分半身只交出数据与部件，不再自己画一屏。 */
 .ofmq-main { display:flex; flex-direction:column; height:100%; min-height:0;
   padding:0 var(--ofmq-gutter,14px) 16px;
   overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; }
 .ofmq-main-sec { display:flex; flex-direction:column; min-width:0; }
 .ofmq-main-sec-quota { flex:0 0 auto; }
-.ofmq-main-sec-credits { flex:0 0 auto; }
-/* 积分半身的 .crh-root 原本是整页面板、自己滚；进了这条流就把滚动交回 .ofmq-main */
-.ofmq-main-sec-credits .crh-root { height:auto !important; max-height:none !important;
-  overflow:visible !important; }
 /* 一条流只有一个左边缘：gutter 提到 .ofmq-main 上，下面每块的左右内距归零。
    卡片内部的 12/14px 是"卡内的呼吸"，不是"块的缩进"，保留不动。 */
-.ofmq-main-sec-credits .crh-scroll { overflow:visible; padding:0 0 14px;
-  gap:var(--ofmq-block,16px); }
-.ofmq-main-sep { flex:0 0 auto; height:1px; margin:0;
-  background:var(--dsw-alias-border-l1,rgba(255,255,255,.1)); }
-/* ── 两段共用一套卡片语言 ───────────────────────────────────────
-   额度段的 .ofmq-* 与积分段的 .crh-* 历史上各自长成一套（8px vs 12px 圆角、
-   1px vs .5px 描边、6px vs 12px 内距），并排放在一屏里像两个插件拼起来的。
-   这里只覆盖这两段内部的选择器，右栏时代的 .ofmq-root 不受影响。 */
 /* 右栏时代 .ofmq-root 自带 6/8px 内距；进主区后横向交还给 gutter，
    纵向交给 gap——否则"块 padding + 容器 gap"会叠成五种间距。 */
 .ofmq-main .ofmq-root { padding:0; gap:var(--ofmq-block,16px); }
-.ofmq-main .ofmq-head,
-.ofmq-main-sec-credits .crh-head { display:flex; align-items:center; gap:4px 8px;
+.ofmq-main .ofmq-head { display:flex; align-items:center; gap:4px 8px;
   flex-wrap:wrap; flex:0 0 auto; padding:14px 0 0; }
-.ofmq-main .ofmq-head .ofmq-title,
-.ofmq-main-sec-credits .crh-total { font-size:13px; font-weight:600; flex:1; }
-.ofmq-main .ofmq-sum,
-.ofmq-main-sec-credits .crh-split { padding:0 0 4px; }
-/* 两段的操作按钮此前是两套度量（22px vs 30px 高、6px vs 8px 圆角），
-   并排时像两个不同年代的控件。这里按积分段那套收敛，两边同高同圆角。 */
-.ofmq-main .ofmq-btn,
-.ofmq-main-sec-credits .crh-btn { padding:5px 10px; line-height:18px;
+.ofmq-main .ofmq-head .ofmq-title { font-size:13px; font-weight:600; flex:1; }
+/* 页头工具栏：刷新 / 领取积分 / 自动切换三个动作靠右上，一屏只有一处入口 */
+.ofmq-toolbar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.ofmq-main .ofmq-btn { padding:5px 10px; line-height:18px;
   font-size:var(--ofmq-fs-body,12px); border-radius:var(--dsw-radius-sm,8px); }
 .ofmq-main .ofmq-row,
-.ofmq-main-sec-credits .crh-row { padding:12px 14px; gap:6px;
+.ofmq-main .crh-row { padding:12px 14px; gap:6px;
   border-radius:var(--dsw-radius-md,12px);
   border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2,rgba(255,255,255,.12)));
   background:var(--dsw-alias-settings-card-fill,transparent); }
-.ofmq-main .ofmq-row-flat, .ofmq-main-sec-credits .crh-row.flat { padding:10px 14px; }
-.ofmq-main .ofmq-list,
-.ofmq-main-sec-credits .crh-sec-body { gap:var(--ofmq-card,8px); padding:0; }
+.ofmq-main .ofmq-row-flat, .ofmq-main .crh-row.flat { padding:10px 14px; }
+.ofmq-main .ofmq-list { gap:var(--ofmq-card,8px); padding:0; }
 .ofmq-main .ofmq-section,
-.ofmq-main-sec-credits .crh-sec-head { font-size:12px; font-weight:600; opacity:1;
+.ofmq-main .crh-sec-head { font-size:12px; font-weight:600; opacity:1;
   color:var(--dsw-alias-label-secondary); letter-spacing:.02em; padding:4px 0 0; }
 .ofmq-main .ofmq-empty,
-.ofmq-main-sec-credits .crh-empty { padding:20px 0; }
+.ofmq-main .crh-empty { padding:20px 0; }
 
-/* ── 首屏三块指标 ──────────────────────────────────────────────
-   一进来先回答「还剩多少 / 铺了多少条 / 今天跑了多少」。三块等宽网格，
-   数字用 tabular-nums 对齐——否则 4 秒轮询刷新时数字会左右跳。
-   单位写在标签里、不跟数字并排：320px 侧栏下第一格内容区只剩 84px，
-   「12.4k credits」要 93px，单位会把数字挤成省略号——被截掉的偏偏是答案。 */
-.ofmq-kpi { display:grid;
-  grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr); gap:8px;
-  padding:0; }
-.ofmq-kpi-tile { display:flex; flex-direction:column; gap:2px; min-width:0;
-  padding:10px 12px; border-radius:var(--dsw-radius-md,12px);
+/* ── 总额度卡 ──────────────────────────────────────────────────
+   先回答「一共还剩多少」，再用小字交代这笔钱是哪几个来源凑的。WB Proxy 与
+   Our Free Model 是两套完全不同的账户体系，混成一个数以后就分不清该去哪领。 */
+.ofmq-total { display:flex; flex-direction:column; gap:2px; min-width:0;
+  padding:12px 14px; border-radius:var(--dsw-radius-md,12px);
   border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2,rgba(127,127,127,.18)));
   background:var(--dsw-alias-settings-card-fill,rgba(127,127,127,.06)); }
-.ofmq-kpi-label { display:flex; align-items:baseline; gap:3px; font-size:11px;
-  color:var(--dsw-alias-label-secondary); letter-spacing:.02em; white-space:nowrap;
-  overflow:hidden; text-overflow:ellipsis; }
-/* 挤不下时先牺牲单位，数字不截 */
-.ofmq-kpi-unit { flex:0 1 auto; min-width:0; font-weight:400; opacity:.7;
-  overflow:hidden; text-overflow:ellipsis; }
-.ofmq-kpi-value { font-size:20px; font-weight:600; line-height:1.15;
-  font-variant-numeric:tabular-nums; white-space:nowrap; }
-.ofmq-kpi-foot { font-size:11px; opacity:.62; font-variant-numeric:tabular-nums;
-  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.ofmq-kpi-stale .ofmq-kpi-foot { color:var(--dsw-alias-state-warn-primary,#e0a030); opacity:1; }
-.ofmq-kpi-warn .ofmq-kpi-foot { color:var(--dsw-alias-state-warn-primary,#e0a030); opacity:1; }
+.ofmq-total-label { font-size:11px; color:var(--dsw-alias-label-secondary);
+  letter-spacing:.02em; }
+.ofmq-total-num { display:flex; align-items:baseline; gap:4px;
+  font-size:var(--ofmq-fs-value,22px); font-weight:600; line-height:1.2;
+  font-variant-numeric:tabular-nums; }
+.ofmq-total-num small { font-size:var(--ofmq-fs-meta,11px); font-weight:400; opacity:.68; }
+.ofmq-total-src { font-size:var(--ofmq-fs-meta,11px);
+  color:var(--dsw-alias-label-secondary); font-variant-numeric:tabular-nums; }
+.ofmq-total-meta { font-size:var(--ofmq-fs-meta,11px); opacity:.62;
+  font-variant-numeric:tabular-nums; }
 
-/* ── 折叠组：低频内容收进来，首屏只留指标和渠道卡 ───────────── */
+/* ── 按来源分组的标题 ────────────────────────────────────────── */
+.ofmq-group { display:flex; flex-direction:column; gap:var(--ofmq-card,8px); min-width:0; }
+.ofmq-group-head { display:flex; align-items:baseline; gap:8px; }
+.ofmq-group-title { font-size:var(--ofmq-fs-title,13px); font-weight:600; }
+.ofmq-group-note { font-size:var(--ofmq-fs-meta,11px); opacity:.6;
+  font-variant-numeric:tabular-nums; }
+
+/* 领取/刷新的结果可能多行（每个账户一行），保留换行 */
+.ofmq-toast { font-size:var(--ofmq-fs-meta,11px); white-space:pre-line; opacity:.85; }
+.ofmq-toast-err { color:var(--dsw-alias-state-error-primary,#e05252); opacity:1; }
+
+
+/* ── 折叠组：低频内容收进来，首屏只留总额度卡和三个来源组 ─────── */
 .ofmq-fold { display:flex; flex-direction:column; min-width:0; }
 /* 折叠头是 <button>：键盘能 Tab 到、Enter/Space 能开合，aria-expanded 让读屏
    知道现在开着还是关着。它对外仍是一行小节标题，所以按钮外观全部抹掉。 */
@@ -315,12 +281,20 @@ window.__ModuleLoader__.load({
     function useQuotaStatus(visible) {
       const [state, setState] = useState({ status: null, error: '', loading: true })
       const mounted = useRef(true)
+      // 「刷新」按钮要和积分半身共用一个动作：它调 reload 让 ofm 侧立刻重取，
+      // 不必等下一轮 4 秒轮询。ref 里存的是当前轮次里那个 tick 闭包。
+      const pullRef = useRef(null)
       useEffect(() => () => { mounted.current = false }, [])
       useEffect(() => {
         if (!visible) return undefined
         let cancelled = false
         let timer = null
         const tick = async () => {
+          // 手动 reload 会和自动轮询撞一起：先清掉已排的那一轮，避免两条链并行各自排期。
+          if (timer !== null) {
+            clearTimeout(timer)
+            timer = null
+          }
           try {
             const status = await getJson('status')
             if (!cancelled && mounted.current) setState({ status, error: '', loading: false })
@@ -332,13 +306,20 @@ window.__ModuleLoader__.load({
             if (!cancelled) timer = setTimeout(tick, POLL_MS)
           }
         }
+        pullRef.current = tick
         void tick()
         return () => {
           cancelled = true
+          pullRef.current = null
           if (timer !== null) clearTimeout(timer)
         }
       }, [visible])
-      return state
+      return {
+        ...state,
+        reload: () => {
+          if (pullRef.current !== null) void pullRef.current()
+        },
+      }
     }
 
     /* ── 展示 ────────────────────────────────────────────────── */
@@ -575,14 +556,16 @@ window.__ModuleLoader__.load({
     }
 
     function QuotaPanel({ visible }) {
-      const { status, error, loading } = useQuotaStatus(visible)
+      const { status, error, loading, reload } = useQuotaStatus(visible)
+      // 积分半身只交数据、不交版面：一屏只能有一个主人。它原先自带标题、合计额度、
+      // 刷新按钮和三段列表，和这边的面板各画一遍同样的东西——可用余量出现两次、
+      // 刷新按钮出现两次、「Our Free Model」的标题落在它自己渠道的下面。
+      const credits = creditsClient.useCreditsStatus()
+      const { WbAccount, Providers } = creditsClient.parts
       const [busy, setBusy] = useState('')
       const [notice, setNotice] = useState('')
       const [filter, setFilter] = useState('')
-      // 首屏只留「还有多少 / 铺了多少条 / 今天跑了多少」+ 渠道卡；三组低频信息
-      // 收进折叠（渐进披露）：兜底策略、用量与趋势、多车道与切换。原来八块内容
-      // 平铺在一屏里，读的人要先读完两段说明才看得见余额本身。
-      const [showStrategy, setShowStrategy] = useState(false)
+      // 首屏只留「总额度 + 三组来源」；低频的两块（用量趋势、多车道切换）收进折叠。
       const [showUsage, setShowUsage] = useState(false)
       const [showLanes, setShowLanes] = useState(false)
 
@@ -616,82 +599,101 @@ window.__ModuleLoader__.load({
         }
       }
 
-      // 标题行只留标题。右边原来挂着「8/47」徽标和两个刷新按钮：那组计数与
-      // KPI 的「接口 47 条 / 已知额度 8」是同一组数，两处都写等于催人比对；
-      // 两个按钮又是最低频的动作（清单 60 秒节流自动补、余额超 5 分钟自动补读）。
+      // 标题行右侧是工具栏：刷新 / 领取积分 / 自动切换。这三个动作此前分居三处
+      // （标题行两个、积分段头部两个、底部折叠组一个），同一件事「把数拿新」
+      // 要记住三个位置。
+      const busyAll = busy !== '' || credits.busy === true || credits.claiming === true
       const head = createElement('div', { className: 'ofmq-head' },
-        createElement('span', { className: 'ofmq-title' }, t('接口额度', 'Endpoint quotas')),
+        createElement('span', { className: 'ofmq-title' }, t('额度与积分', 'Quotas & credits')),
+        createElement('div', { className: 'ofmq-toolbar' },
+          createElement('button', {
+            className: 'ofmq-btn',
+            disabled: busyAll,
+            title: t('重读接口清单、渠道余额与积分', 'Reload endpoints, balances and credits'),
+            onClick: () => run('refresh', async () => {
+              await postJson('sync')
+              const r = await postJson('balances')
+              reload()
+              void credits.refresh()
+              if (!r.ok) {
+                const first = Array.isArray(r.results) ? r.results.find(item => item.ok !== true) : null
+                return t(`余额读取失败：${first?.reason ?? '未知'}`, `balance read failed: ${first?.reason ?? 'unknown'}`)
+              }
+              const okRows = (r.results ?? []).filter(item => item.ok === true)
+              return t(`已刷新 · ${okRows.length} 个渠道`, `refreshed · ${okRows.length} channels`)
+            }),
+          }, busy === 'refresh' ? '…' : t('刷新', 'Refresh')),
+          createElement('button', {
+            className: 'ofmq-btn',
+            disabled: busyAll || credits.checkinReady !== true,
+            title: t('把可领取的积分一次领完', 'Claim every available credit'),
+            onClick: () => { void credits.claim() },
+          }, credits.claiming === true
+            ? '…'
+            : (credits.checkinReady === true ? t('领取积分', 'Claim') : t('已领完', 'Claimed'))),
+          createElement('label', {
+            className: 'ofmq-switch',
+            title: t('余额耗尽自动换接口（同名模型的其他接口优先）', 'Auto-switch on exhaustion (same model, other endpoint first)'),
+          },
+            createElement('input', {
+              type: 'checkbox',
+              disabled: busy === 'toggle',
+              checked: status !== null && status.autoSwitch === true,
+              onChange: event => run('toggle', async () => {
+                const r = await postJson('settings', { autoSwitch: event.target.checked })
+                return r.ok ? '' : t('保存失败', 'save failed')
+              }),
+            }),
+            t('自动切换', 'auto'),
+          ),
+        ),
       )
 
-      // 手动刷新按钮不再占标题行，交给「兜底与刷新」折叠组。
-      const refreshButtons = [
-        createElement('button', {
-          className: 'ofmq-btn',
-          disabled: busy !== '',
-          title: t('从 Our Free Model 同步接口清单', 'Sync endpoint list from Our Free Model'),
-          onClick: () => run('sync', async () => {
-            const r = await postJson('sync')
-            return r.ok ? t(`已同步 ${r.total} 条`, `synced ${r.total}`) : (r.reason ?? t('同步失败', 'sync failed'))
-          }),
-        }, busy === 'sync' ? '…' : t('同步', 'Sync')),
-        createElement('button', {
-          className: 'ofmq-btn',
-          disabled: busy !== '',
-          title: t('读取已登录渠道的真实剩余积分（走渠道包 credits.balances）', 'Read real channel balances (credits.balances)'),
-          onClick: () => run('balances', async () => {
-            const r = await postJson('balances')
-            if (!r.ok) {
-              const first = Array.isArray(r.results) ? r.results.find(item => item.ok !== true) : null
-              return t(`余额读取失败：${first?.reason ?? '未知'}`, `balance read failed: ${first?.reason ?? 'unknown'}`)
-            }
-            const okRows = (r.results ?? []).filter(item => item.ok === true)
-            return okRows.length > 0
-              ? t(`已读取 ${okRows.length} 个渠道`, `read ${okRows.length} channels`)
-              : t('没有可读余额的渠道', 'no readable channel')
-          }),
-        }, busy === 'balances' ? '…' : t('刷新余额', 'Balances')),
-      ]
+      // 总额度卡：先回答「一共还剩多少」，再用小字交代这笔钱是哪几个来源凑的。
+      // 来源分开写而不是只给一个总数字——WB Proxy 与 Our Free Model 是两套完全
+      // 不同的账户体系，混成一个数以后就分不清该去哪边领了。
+      const channelCards = Array.isArray(status?.channels) ? status.channels : []
+      const kpiData = summarizeKpi(status)
+      const asNum = value => (typeof value === 'number' ? value : null)
+      const totalRemain = asNum(credits.totals?.remain)
+      const totalSources = []
+      const wbRemain = asNum(credits.totals?.wb)
+      const ofmRemain = asNum(credits.totals?.ofm)
+      if (wbRemain !== null && wbRemain > 0) totalSources.push(`WB Proxy ${formatNumber(wbRemain)}`)
+      if (ofmRemain !== null && ofmRemain > 0) totalSources.push(`OFM ${formatNumber(ofmRemain)}`)
+      const totalCard = createElement('div', { className: 'ofmq-total' },
+        createElement('div', { className: 'ofmq-total-label' }, t('总额度', 'total available')),
+        createElement('div', { className: 'ofmq-total-num' },
+          totalRemain === null ? '—' : formatNumber(totalRemain),
+          createElement('small', null, t('积分', 'credits'))),
+        totalSources.length === 0 ? null : createElement('div', { className: 'ofmq-total-src' },
+          ...totalSources.map((text, index) => createElement('span', { key: text },
+            index === 0 ? text : ` · ${text}`))),
+        createElement('div', { className: 'ofmq-total-meta' },
+          `${channelCards.length} ${t('个渠道', 'channels')} · ${kpiData.endpoints} ${t('条接口', 'endpoints')}`
+          + ` · ${t('今日', 'today')} ${formatNumber(kpiData.todayRequests)}`,
+        ),
+      )
 
-      const controls = status === null ? null : createElement('div', null,
-        // 手动刷新放在折叠组里：清单 60 秒节流自动同步、余额超 5 分钟自动补读，
-        // 手动只是备用手段，不该占首屏标题行。
-        createElement('div', { className: 'ofmq-actions' },
-          createElement('span', { className: 'ofmq-actions-label' }, t('手动刷新', 'manual refresh')),
-          refreshButtons),
-        createElement('label', { className: 'ofmq-switch' },
-          createElement('input', {
-            type: 'checkbox',
-            checked: status.autoSwitch === true,
-            onChange: event => run('toggle', async () => {
-              const r = await postJson('settings', { autoSwitch: event.target.checked })
-              return r.ok ? '' : t('保存失败', 'save failed')
-            }),
-          }),
-          t('余额耗尽自动换接口（同名模型的其他接口优先）', 'Auto-switch on exhaustion (same model, other endpoint first)'),
-        ),
-        createElement('div', { className: 'ofmq-sum' },
-          createElement('span', null, `${t('调用', 'calls')} ${formatNumber(status.totals?.calls ?? 0)}`),
-          createElement('span', null, `${t('入', 'in')} ${formatNumber(status.totals?.input ?? 0)}`),
-          createElement('span', null, `${t('出', 'out')} ${formatNumber(status.totals?.output ?? 0)}`),
-          createElement('span', null, `${t('冷却', 'cooling')} ${status.totals?.blocked ?? 0}`),
-        ),
-        createElement('div', { className: 'ofmq-sum' },
-          createElement('span', null, t('全部用尽则兜底', 'final fallback')),
-          createElement('span', { className: 'ofmq-prov' },
-            status.officialFallback
-              ? `${status.officialFallback.provider}/${status.officialFallback.model}`
-              : t('已关闭（不会自动走官方计费）', 'off (never bills the official route)')),
-        ),
+      // 一个来源一组：WB Proxy 账户 / Our Free Model 渠道 / 已填入的提供商密钥。
+      // 组标题跟着自己的内容走——上一版 Our Free Model 的标题落在它自己 8 张
+      // 渠道卡下面，读的人先看 20 行数据才知道那是谁家的。
+      const group = (title, note, children) => createElement('div', { className: 'ofmq-group' },
+        createElement('div', { className: 'ofmq-group-head' },
+          createElement('span', { className: 'ofmq-group-title' }, title),
+          note === '' ? null : createElement('span', { className: 'ofmq-group-note' }, note)),
+        children,
       )
 
       // 主视图：已登录渠道的账号余额。余额属于渠道/账号，不属于模型。
-      const channelCards = Array.isArray(status?.channels) ? status.channels : []
-      const channelList = channelCards.length === 0
-        ? createElement('div', { className: 'ofmq-empty' },
-            t('本机还没有已登录的渠道账号。在 Our Free Model 的设置页登录后，展开「兜底、刷新与切换」点「刷新余额」。',
-              'No signed-in channel accounts yet. Sign in from Our Free Model, then open the fallback group and press Balances.'))
-        : createElement('div', { className: 'ofmq-list' },
-            channelCards.map(card => createElement(ChannelCard, { key: card.provider, card })))
+      const channelList = loading && status === null
+        ? createElement('div', { className: 'ofmq-empty' }, t('读取中…', 'loading…'))
+        : channelCards.length === 0
+          ? createElement('div', { className: 'ofmq-empty' },
+              t('本机还没有已登录的渠道账号。在 Our Free Model 的设置页登录后，点右上角「刷新」。',
+                'No signed-in channel accounts yet. Sign in from Our Free Model, then press Refresh.'))
+          : createElement('div', { className: 'ofmq-list' },
+              channelCards.map(card => createElement(ChannelCard, { key: card.provider, card })))
 
       // 次级视图：模型级用量。外层「用量与趋势」折叠已经负责开关，这里不再套
       // 第二层折叠——两层开关只会让人多点一次。47 行靠自己滚动，不把整页顶长。
@@ -708,9 +710,24 @@ window.__ModuleLoader__.load({
               rows.map(row => createElement(QuotaRow, { key: row.key, row }))),
           )
 
-      const body = loading && status === null
-        ? createElement('div', { className: 'ofmq-empty' }, t('读取中…', 'loading…'))
-        : createElement('div', null, channelList)
+      // 三组按来源分：WB Proxy 账户 / Our Free Model 渠道 / 已填入的提供商密钥。
+      // 密钥是第三种东西（配了才有，且本身不产生额度），所以不并进前两组。
+      const wbGroup = group('WB Proxy',
+        credits.wbAccounts.length === 0 ? '' : `${credits.wbAccounts.length} ${t('个账户', 'accounts')}`,
+        credits.wbAccounts.length === 0
+          ? createElement('div', { className: 'ofmq-empty' }, t('还没有 WB Proxy 账户', 'no WB Proxy account yet'))
+          : createElement('div', { className: 'ofmq-list' },
+              credits.wbAccounts.map(account => createElement(WbAccount, {
+                key: account.uid,
+                account,
+                gain: credits.gains[account.uid],
+              }))))
+      const ofmGroup = group('Our Free Model',
+        channelCards.length === 0 ? '' : `${channelCards.length} ${t('个渠道', 'channels')}`,
+        channelList)
+      const providerGroup = group(t('已填入的提供商 API 密钥', 'provider API keys'),
+        `${credits.llmItems.length + credits.providerItems.length} ${t('项', 'items')}`,
+        createElement(Providers, { dsh: credits.llmItems, subs: credits.providerItems }))
 
       // 余额预警：只有「剩余」和「总额」都在的账号才算比例。渠道包多数只回剩余
       // 不回总额，那时没有分母——宁可不提醒，也不拿假百分比吓人。
@@ -853,51 +870,25 @@ window.__ModuleLoader__.load({
             : t('余额未读取', 'balances not read')),
       )
 
-      // ── 首屏三块指标 ─────────────────────────────────────────
-      // 面板一进来就该回答「还剩多少 / 铺了多少条 / 今天跑了多少」。原来这三个
-      // 问题散在两段说明、八张卡片和 47 行明细里，得自己加总才读得出来。
-      const kpiData = summarizeKpi(status)
-      const kpiTile = (label, unit, value, foot, tone) => createElement(
-        'div',
-        { className: `ofmq-kpi-tile${tone === '' ? '' : ` ofmq-kpi-${tone}`}` },
-        createElement('span', { className: 'ofmq-kpi-label' },
-          label,
-          unit === '' ? null : createElement('span', { className: 'ofmq-kpi-unit' }, unit)),
-        createElement('span', { className: 'ofmq-kpi-value' }, value),
-        foot === '' ? null : createElement('span', { className: 'ofmq-kpi-foot' }, foot),
-      )
-      const kpi = status === null ? null : createElement('div', { className: 'ofmq-kpi' },
-        // 求不出总和时不能让它站在「可用余额」的位置上：那时数字是渠道数，
-        // 标签就得说渠道数，否则一个数量被读成另一种量。
-        kpiTile(
-          kpiData.canSum ? t('可用余额', 'available') : t('渠道数', 'channels'),
-          kpiData.canSum ? kpiData.unit : '',
-          kpiData.canSum ? formatNumber(kpiData.total) : String(kpiData.channelCount),
-          kpiData.canSum
-            ? `${kpiData.usable}/${kpiData.channelCount} ${t('个渠道在用', 'channels in use')}`
-            : t('单位不一致，见下方各渠道', 'mixed units, see channels'),
-          kpiData.balanceStale ? 'stale' : '',
-        ),
-        kpiTile(
-          t('接口', 'endpoints'),
-          t('条', 'rows'),
-          String(kpiData.endpoints),
-          `${t('已知额度', 'with quota')} ${kpiData.known}`,
-          '',
-        ),
-        kpiTile(
-          t('今日调用', 'today'),
-          t('次', 'req'),
-          formatNumber(kpiData.todayRequests),
-          kpiData.failures > 0
-            ? t(`近期失败 ${kpiData.failures}`, `${kpiData.failures} failures`)
-            : `${t('冷却', 'cooling')} ${kpiData.blocked}`,
-          kpiData.failures > 0 ? 'warn' : '',
+      // 调用量、兜底去向：低频、且只有排查时才看，收进最后一个折叠组。
+      const fallbackRow = status === null ? null : createElement('div', { className: 'ofmq-block' },
+        createElement('div', { className: 'ofmq-sub' }, t('兜底与调用量', 'fallback & volume')),
+        createElement('div', { className: 'ofmq-kv' },
+          createElement('span', null, t('全部用尽则兜底', 'final fallback')),
+          createElement('span', { className: 'ofmq-prov' },
+            status.officialFallback
+              ? `${status.officialFallback.provider}/${status.officialFallback.model}`
+              : t('已关闭（不会自动走官方计费）', 'off (never bills the official route)'))),
+        createElement('div', { className: 'ofmq-sum' },
+          createElement('span', null, `${t('调用', 'calls')} ${formatNumber(status.totals?.calls ?? 0)}`),
+          createElement('span', null, `${t('入', 'in')} ${formatNumber(status.totals?.input ?? 0)}`),
+          createElement('span', null, `${t('出', 'out')} ${formatNumber(status.totals?.output ?? 0)}`),
+          createElement('span', null, `${t('冷却', 'cooling')} ${status.totals?.blocked ?? 0}`),
         ),
       )
 
       // 折叠组：一层开关，标题右侧带一句计数。低频内容全收进来，首屏只留
-      // 「三块指标 + 渠道卡」——原来八块内容平铺，读的人要先读完说明才看见余额。
+      // 「总额度 + 三组来源」——原来八块内容平铺，读的人要先读完说明才看见余额。
       const fold = (open, onToggle, title, count, children) => createElement('div', { className: 'ofmq-fold' },
         // 用 <button> 而不是 div+onClick：Tab 能得到焦点、Enter/Space 能开合，
         // aria-expanded 把开合状态说给读屏。div 版这三样一个都没有。
@@ -915,18 +906,23 @@ window.__ModuleLoader__.load({
 
       return createElement('div', { className: 'ofmq-root' },
         head,
-        kpi,
+        totalCard,
         fresh,
         notice !== '' ? createElement('div', { className: 'ofmq-kv' }, createElement('span', null, notice)) : null,
         error !== '' && status !== null ? createElement('div', { className: 'ofmq-err' }, error) : null,
+        credits.toast !== null
+          ? createElement('div', {
+              className: `ofmq-toast${credits.toast.err === true ? ' ofmq-toast-err' : ''}`,
+            }, credits.toast.text)
+          : null,
         warn,
-        body,
-        fold(showStrategy, () => setShowStrategy(value => !value),
-          t('兜底、刷新与切换', 'fallback, refresh & switch'), '', controls),
+        wbGroup,
+        ofmGroup,
+        providerGroup,
         fold(showUsage, () => setShowUsage(value => !value),
           t('用量与趋势', 'usage & trend'), `${daily.length} ${t('天', 'days')}`, [trend, modelList]),
         fold(showLanes, () => setShowLanes(value => !value),
-          t('多车道与切换', 'lanes & switches'), '', [compare, recent, failures]),
+          t('多车道与切换', 'lanes & switches'), '', [compare, recent, failures, fallbackRow]),
       )
     }
 
@@ -1000,21 +996,21 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 额度 + 积分的主面板：**一条滚动流**，上半接口额度、下半 WB Proxy 账户与密钥。
+     * 额度与积分的主面板：**一条滚动流**，页头是工具栏，下面一张总额度卡，再往下
+     * 按来源分三组（WB Proxy 账户 / Our Free Model 渠道 / 已填入的提供商密钥），
+     * 最后是两个折叠组（用量与趋势、多车道与切换）。
      *
-     * 用户的原话是「接口额度和积分其实是一件事」，所以这里不分段切换。后来他又问
-     * 「额度与积分为什么又是拆开的，接口额度中的接口就是 Our Free Model 渠道账号中
-     * 的接口」——同一批渠道被两段各画了一遍，看上去自然是两个功能。现在渠道只画
-     * 一次（上面那半），下面那半只回答「这些余额来自哪个账户、怎么领」，两段共用
-     * 一个滚动条，中间只隔一条细线。
+     * 历史：这里曾经是两半身硬拼——QuotaPanel 在上、creditsClient.Dashboard 在下，
+     * 中间一条细线。结果是 Our Free Model 的标题落在它自己 8 张渠道卡下面、可用
+     * 余量上下各画一遍、「刷新」出现在三处（标题行、积分段头、底部折叠组）。
+     * 用户 m02357 的原话是「重复信息依旧存在，可用余量出现两次……刷新，领取积分和
+     * 自动切换接口的开关的按钮放置在右上」。现在积分半身只交出数据（useCreditsStatus）
+     * 与部件（WbAccount / Providers），版面只有这一个主人。
      */
     function QuotaMainPanel() {
       return createElement('div', { className: 'ofmq-main' },
         createElement('div', { className: 'ofmq-main-sec ofmq-main-sec-quota' },
-          createElement(QuotaPanel, { visible: true })),
-        createElement('div', { className: 'ofmq-main-sep' }),
-        createElement('div', { className: 'ofmq-main-sec ofmq-main-sec-credits' },
-          createElement(creditsClient.Dashboard)))
+          createElement(QuotaPanel, { visible: true })))
     }
 
     /** 8788 工作台整页嵌入。不代认证：登录令牌在它自己的 sessionStorage 里。 */
@@ -1498,7 +1494,7 @@ window.__ModuleLoader__.load({
 
     /* ── 主面板 ───────────────────────────────────────────── */
 
-    function Dashboard() {
+    function useCreditsStatus() {
       const [data, setData] = useState(null)
       const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
@@ -1507,23 +1503,6 @@ window.__ModuleLoader__.load({
       /** 本次签到每个 uid 新增的积分，10 秒后自动清空。 */
       const [gains, setGains] = useState({})
       const mounted = useRef(true)
-      const rootRef = useRef(null)
-
-      // `main` 席位的高度链不一定把面板夹在窗口内：一旦宿主是「auto 高度 + 外层裁剪」，
-      // 面板会被撑出屏幕且没有滚动条。这里按「窗口底边 - 面板顶边」给一个 max-height 兜底，
-      // 内容超长时 .crh-scroll 就能真正滚起来（宿主已约束高度时这条是空操作）。
-      useEffect(() => {
-        const el = rootRef.current
-        if (!el || typeof window === 'undefined') return undefined
-        const sync = () => {
-          const top = el.getBoundingClientRect().top
-          const available = (window.innerHeight || 0) - Math.max(0, top)
-          if (available > 160) el.style.maxHeight = `${Math.round(available)}px`
-        }
-        sync()
-        window.addEventListener('resize', sync)
-        return () => window.removeEventListener('resize', sync)
-      }, [])
 
       const load = useCallback(async (force) => {
         setBusy(true)
@@ -1612,132 +1591,21 @@ window.__ModuleLoader__.load({
       const checkinReady = wbAccounts.some((account) => account.enabled && (account.credits.checkin ? !account.credits.checkin.todayCheckedIn : true))
 
       const updated = useMemo(() => (data && data.at ? when(data.at) : ''), [data])
-      // 数据比两轮轮询还旧 → 标黄，避免把旧数字当成实时值
+      // 数据比两轮轮询还旧 -> 标黄，避免把旧数字当成实时值
       const stale = Boolean(data && data.at && Date.now() - Number(data.at) > POLL_MS * 2 + 5000)
 
-      return h(
-        'div',
-        { className: 'crh-root', ref: rootRef },
-        h(
-          'div',
-          { className: 'crh-scroll' },
-          h(
-            'div',
-            { className: 'crh-head' },
-            h('span', { className: 'crh-total' }, fmt(totals.remain), h('small', null, t('合计额度', 'total'))),
-            h(
-              'span',
-              { className: 'crh-split' },
-              h('span', null, 'WB Proxy ', h('b', null, fmt(totals.wb))),
-              h('span', null, 'OFM ', h('b', null, fmt(totals.ofm))),
-            ),
-            h(
-              'div',
-              { className: 'crh-actions' },
-              h(
-                'button',
-                { type: 'button', className: 'crh-btn', onClick: () => load(true), disabled: busy },
-                busy ? t('刷新中…', 'loading…') : t('刷新', 'refresh'),
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'crh-btn primary',
-                  onClick: claim,
-                  disabled: claiming || !checkinReady,
-                  title: checkinReady ? '' : t('今天能领的都领过了', 'all claimed today'),
-                },
-                claiming
-                  ? t('领取中…', 'claiming…')
-                  : checkinReady
-                    ? t('一键领取积分', 'claim credits')
-                    : t('今日已领完', 'all claimed'),
-              ),
-            ),
-          ),
-          error !== '' ? h('div', { className: 'crh-err' }, error) : null,
-          h(
-            'div',
-            { className: 'crh-sec' },
-            h(
-              'div',
-              { className: 'crh-sec-head' },
-              t('WB Proxy 账户', 'WB Proxy accounts'),
-              h('span', { className: 'pill' }, `${wbAccounts.length} ${t('个', 'accounts')}`),
-              wb && wb.baseUrl ? h('span', { className: 'pill' }, wb.baseUrl) : null,
-            ),
-            h(
-              'div',
-              { className: 'crh-sec-body' },
-              wb && wb.ok === false ? h('div', { className: 'crh-err' }, wb.error || t('读取失败', 'read failed')) : null,
-              wbAccounts.length === 0
-                ? wb && wb.ok === false
-                  ? null
-                  : h('div', { className: 'crh-empty' }, t('WB Proxy 里还没有账户', 'no account in WB Proxy'))
-                : wbAccounts.map((account) => h(WbAccount, { key: account.uid, account, gain: gains[account.uid] })),
-            ),
-          ),
-          // 这里**不再列渠道**。「接口额度」那张表里的每个渠道就是这里的每个
-          // Our Free Model 渠道账号——同一份余额被两处各画一遍，读的人自然要问
-          // 「为什么额度与积分是拆开的」。所以这一段只留签到状态，渠道与余额
-          // 归上方的接口额度表（一渠道一张卡，账号明细在卡里展开）。
-          checkin !== null || ofmPending.length > 0 || (ofm && ofm.ok === false)
-            ? h(
-                'div',
-                { className: 'crh-sec' },
-                h(
-                  'div',
-                  { className: 'crh-sec-head' },
-                  t('Our Free Model 签到', 'Our Free Model check-in'),
-                  checkin && checkin.lastDate
-                    ? h('span', { className: 'pill' }, t(`自动签到 ${checkin.lastDate}`, `auto ${checkin.lastDate}`))
-                    : null,
-                  ofmPending.length > 0
-                    ? h('span', { className: 'pill' }, t(`等待登录 ${ofmPending.length}`, `${ofmPending.length} pending`))
-                    : null,
-                ),
-                h(
-                  'div',
-                  { className: 'crh-sec-body' },
-                  ofm && ofm.ok === false ? h('div', { className: 'crh-err' }, ofm.error || t('读取失败', 'read failed')) : null,
-                  ofmPending.length > 0
-                    ? h(
-                        'div',
-                        { className: 'crh-chips' },
-                        ofmPending.map((item) => h('span', { className: 'crh-chip', key: item.accountId }, `${item.provider} · ${item.nickname}`)),
-                      )
-                    : null,
-                  checkin && checkin.lastResult ? h('div', { className: 'crh-dim' }, checkin.lastResult) : null,
-                ),
-              )
-            : null,
-          h(
-            'div',
-            { className: 'crh-sec' },
-            h(
-              'div',
-              { className: 'crh-sec-head' },
-              t('已填入的提供商 API 密钥', 'Provider API keys'),
-              llmItems.length > 0 ? h('span', { className: 'pill' }, `DSH ${llmItems.length}`) : null,
-              providerItems.length > 0 ? h('span', { className: 'pill' }, t(`订阅 ${providerItems.length}`, `subs ${providerItems.length}`)) : null,
-            ),
-            h(
-              'div',
-              { className: 'crh-sec-body' },
-              h(Providers, { dsh: llmItems, subs: providerItems }),
-            ),
-          ),
-          h(
-            'div',
-            { className: 'crh-foot' },
-            updated ? h('span', { className: stale ? 'stale' : undefined }, t('数据时间 ', 'as of ') + updated) : null,
-            stale ? h('span', { className: 'stale' }, t('可能已过期', 'may be stale')) : null,
-            h('span', null, t(`每 ${Math.round(POLL_MS / 1000)} 秒自动刷新`, `auto refresh ${Math.round(POLL_MS / 1000)}s`)),
-          ),
-        ),
-        toast ? h('div', { className: `crh-toast${toast.err ? ' err' : ''}` }, toast.text) : null,
-      )
+      // 这里只交出数据与动作，不再交出「自己的一屏」。原来它自带标题、合计额度、
+      // 刷新按钮和三段列表，和上方面板各画一遍同样的东西：可用余量出现两次、
+      // 刷新按钮出现两次、「Our Free Model」的标题落在它自己渠道的下面。
+      return {
+        data, wb, ofm, providers, totals,
+        wbAccounts, ofmPending, checkin, providerItems, llmItems,
+        error, busy, claiming, toast, gains, checkinReady,
+        updated, stale,
+        refresh: () => load(true),
+        claim,
+      }
+
     }
 
     // 样式注入用 ctx.effect：Cordis 会把回调返回值当 disposer，若拿到 thenable 就一直
@@ -1790,8 +1658,10 @@ window.__ModuleLoader__.load({
 
     const exports = { name: 'dsh-credits-hub' }
 
-    // 供上半身的统一 tab 直接渲染：Dashboard 自管数据与轮询，这里只把它交出去。
-    exports.Dashboard = Dashboard
+    // 上半身的统一面板自己组装版面：这里交出「取数 + 动作」的 hook 与几个行部件，
+    // 不再交出整屏组件——一屏只能有一个主人，否则两半身各画一遍同一批数字。
+    exports.useCreditsStatus = useCreditsStatus
+    exports.parts = { WbAccount, Providers, Chips }
     exports.WbFrame = WbFrame
 
     // 本半身不需要任何服务（不再注册席位，只把组件交给上半身），所以 inject 保持空数组。
