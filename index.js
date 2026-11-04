@@ -30,6 +30,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+// 积分聚合子模块：原 dsh-credits-hub 的 Host 半身，0.2.0 起原样并入本包。
+// 它只依赖 node 内置模块与 ctx.inject(['webServer'])，没有别的跨包耦合。
+import * as creditsHost from './credits/host.js'
+
 export const name = 'ofm-quota'
 
 /**
@@ -127,10 +131,29 @@ export function apply(ctx, config) {
   try {
     shared = applyWithScopedServices(ctx, config ?? {})
   } catch (error) {
+    // 不再提前 return：积分聚合子模块要独立成挂，一方崩不能连累另一方。
     ctx.logger?.warn?.(`[ofm-quota] apply failed — plugin degraded: ${messageOf(error)}`)
-    return undefined
+  }
+  try {
+    mountCreditsHub(ctx, config ?? {})
+  } catch (error) {
+    ctx.logger?.warn?.(`[ofm-quota] credits hub degraded: ${messageOf(error)}`)
   }
   return shared
+}
+
+/**
+ * 挂载原 dsh-credits-hub 的 Host 半身。
+ *
+ * 配置从本包的 `credits` 子键读，缺省由 credits/host.js 自己的 DEFAULTS 兜底：
+ * 这样一个 bundle 只有一条 insert 行，两个插件原有的配置项仍能各自独立设置。
+ */
+function mountCreditsHub(ctx, config) {
+  // 测试桩 / 旧宿主没有 cordis 作用域，跳过硬跳过而不是抛错：
+  // credits/host.js 的 apply 只用 ctx.inject(['webServer'])，没有直连分支。
+  if (typeof ctx.inject !== 'function') return
+  const raw = config && typeof config === 'object' ? config.credits : undefined
+  creditsHost.apply(ctx, raw && typeof raw === 'object' ? raw : {})
 }
 
 function applyWithScopedServices(ctx, config) {

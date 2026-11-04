@@ -529,6 +529,16 @@ window.__ModuleLoader__.load({
         }
       }, 'dsh-ofm-quota: styles')
 
+      // 原 dsh-credits-hub 的注册（左侧栏图标 + main 面板）：逻辑原样，独立 try，
+      // 出问题只降级自己。放在 tabs/slots 提前 return 之前，避免被本体的降级路径跳过。
+      try {
+        // 离线自检的 ctx 桩没有 cordis 作用域：跳过，别让 hub 半身的 try/catch
+        // 在测试输出里打一条假的「插件初始化失败」。
+        if (typeof ctx.inject === 'function') creditsClient.apply(ctx)
+      } catch (error) {
+        console.error('[dsh-ofm-quota] credits client degraded', error)
+      }
+
       const tabs = ctx.get('sidebarRightTabs', false)
       const slots = ctx.get('slots', false)
       if (tabs === undefined || tabs === null) return
@@ -573,6 +583,776 @@ window.__ModuleLoader__.load({
      * 它，但 react stub 的 useEffect 是空函数，那条断言从未真正执行过。
      * 直接测纯函数才是可靠的。
      */
+    /* ── 原 dsh-credits-hub 浏览器半身（0.2.0 原样并入，用 IIFE 隔离命名空间） ──
+     *
+     * 为什么用 IIFE 而不是直接摊平：hub 半身自带一套 t/fmt/apiUrl/h/exports，
+     * 与上半身重名。摊平要逐个改名，diff 不可审；包一层作用域则正文逐字节不变，
+     * 将来要拆回去也只要把这段搬走。
+     */
+    const creditsClient = (function () {
+    const React = require('react')
+    const h = React.createElement
+    const { useCallback, useEffect, useMemo, useRef, useState } = React
+
+    const PANEL_ID = 'credits-hub'
+    const POLL_MS = 30000
+    const ROUTE = 'api/credits-hub'
+
+    /* ── 文案 ─────────────────────────────────────────────── */
+
+    const ZH = (typeof navigator !== 'undefined' && /^zh/i.test(navigator.language || '')) ||
+      (typeof navigator !== 'undefined' && /^zh/i.test((navigator.languages || [''])[0] || ''))
+
+    function t(zh, en) {
+      return ZH ? zh : en
+    }
+
+    /* ── 工具 ─────────────────────────────────────────────── */
+
+    function apiUrl(rel) {
+      const base = new URL('.', document.baseURI)
+      return new URL(`${ROUTE}/${rel}`, base).toString()
+    }
+
+    function fmt(value) {
+      const n = Number(value)
+      if (!Number.isFinite(n)) return '—'
+      return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    }
+
+    // ISO 时间串只取 HH:MM，全串留给 title（`2026-10-29T18:24:13+08:00` 太长）
+    function isoTime(iso) {
+      const hit = /T(\d{2}):(\d{2})/.exec(String(iso || ''))
+      return hit ? `${hit[1]}:${hit[2]}` : String(iso || '')
+    }
+
+    // 剩余比例 → 进度条状态色（对齐 DSH 的 success/warn/error 三档）
+    function tone(remain, size) {
+      const ratio = pct(remain, size)
+      if (ratio <= 10) return ' low'
+      if (ratio <= 30) return ' warn'
+      return ''
+    }
+
+    function pct(remain, size) {
+      if (!Number.isFinite(remain) || !Number.isFinite(size) || size <= 0) return 0
+      return Math.max(0, Math.min(100, (remain / size) * 100))
+    }
+
+    function when(ms) {
+      if (!Number.isFinite(ms) || ms <= 0) return ''
+      const d = new Date(ms)
+      return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    }
+
+    function daysText(days) {
+      if (days === null || days === undefined || !Number.isFinite(Number(days))) return ''
+      const n = Number(days)
+      return n >= 1 ? `${Math.round(n)}${t(' 天', 'd')}` : t('不到 1 天', '<1d')
+    }
+
+    // 各数据源自己带采集时间，和现在比一下就知道这块数字是不是旧的。
+    // 快照整体 data.at 每次轮询都会变，靠它永远判断不出「某一源停在昨天」。
+    const STALE_WARN_MS = 6 * 60 * 60 * 1000
+    const STALE_OLD_MS = 24 * 60 * 60 * 1000
+
+    function freshClass(ms) {
+      const at = Number(ms)
+      if (!Number.isFinite(at) || at <= 0) return ''
+      const age = Date.now() - at
+      if (age > STALE_OLD_MS) return ' stale-old'
+      if (age > STALE_WARN_MS) return ' stale-warn'
+      return ''
+    }
+
+    function isExpired(ms) {
+      const at = Number(ms)
+      return Number.isFinite(at) && at > 0 && at <= Date.now()
+    }
+
+    // 同一个权益包常被上游拆成好几条发下来，按名字合并后金额才读得懂。
+    function mergePacks(list, nameOf, valueOf) {
+      const map = new Map()
+      ;(Array.isArray(list) ? list : []).forEach((pack) => {
+        if (!pack) return
+        const name = nameOf(pack)
+        const hit = map.get(name)
+        if (hit) hit.value += Number(valueOf(pack)) || 0
+        else map.set(name, { name, value: Number(valueOf(pack)) || 0 })
+      })
+      return Array.from(map.values())
+    }
+
+    async function getJson(url, init) {
+      const response = await fetch(url, { credentials: 'same-origin', ...(init || {}) })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      return response.json()
+    }
+
+    /* ── 样式 ─────────────────────────────────────────────── */
+
+    const STYLES = `
+.crh-root{position:relative;container-type:inline-size;display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;overflow:hidden;font-family:var(--dsw-font-family,inherit);font-size:14px;line-height:1.6;color:var(--dsw-alias-label-primary,#e8e8e8)}
+.crh-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;display:flex;flex-direction:column;gap:20px;padding:calc(28px + var(--dsh-frame-top-clearance,0px)) clamp(16px,4vw,32px) 24px}
+.crh-scroll::-webkit-scrollbar{width:10px}
+.crh-scroll::-webkit-scrollbar-track{background:transparent}
+.crh-scroll::-webkit-scrollbar-thumb{background:var(--dsw-alias-scrollbar-bg-l2,rgba(140,140,140,.4));border-radius:999px;border:3px solid transparent;background-clip:content-box}
+.crh-scroll::-webkit-scrollbar-thumb:hover{background:var(--dsw-alias-scrollbar-hover-l2,rgba(140,140,140,.68));background-clip:content-box}
+.crh-head{display:flex;align-items:flex-end;gap:10px 12px;flex-wrap:wrap}
+.crh-total{font-size:26px;font-weight:600;line-height:34px;font-variant-numeric:tabular-nums}
+.crh-total small{font-size:13px;font-weight:400;margin-left:6px;color:var(--dsw-alias-label-tertiary)}
+.crh-split{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:3px;font-size:12px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
+.crh-split b{font-weight:500;color:var(--dsw-alias-label-primary)}
+.crh-spacer{flex:1 1 auto}
+.crh-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
+.crh-btn{appearance:none;cursor:pointer;border-radius:var(--dsw-radius-sm,8px);padding:6px 12px;font:inherit;font-size:12px;line-height:18px;border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.18));background:transparent;color:inherit;transition:background .16s,border-color .16s}
+.crh-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.14))}
+.crh-btn:disabled{opacity:.5;cursor:default}
+.crh-btn.primary{border-color:transparent;background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#4f6ef7));color:var(--dsw-alias-label-primary-foreground,#fff)}
+.crh-btn.primary:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary,#4f6ef7))}
+.crh-sec{display:flex;flex-direction:column}
+.crh-sec-head{display:flex;align-items:center;gap:8px;padding:0 0 10px;font-size:12px;font-weight:600;letter-spacing:.02em;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.crh-sec-head .pill{font-size:11px;font-weight:400;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+.crh-sec-body{display:flex;flex-direction:column;gap:10px}
+.crh-prov-list{display:flex;flex-direction:column;gap:8px}
+.crh-group-label{font-size:11px;line-height:16px;color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary));margin-top:2px}
+.crh-prov-list>.crh-group-label:first-child{margin-top:0}
+.crh-row{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:var(--dsw-radius-md,12px);border:.5px solid var(--dsw-alias-settings-card-stroke,var(--dsw-alias-border-l2,rgba(255,255,255,.12)));background:var(--dsw-alias-settings-card-fill,transparent)}
+.crh-row.flat{border:none;border-radius:0;background:transparent;padding:10px 0;border-top:.5px solid var(--dsw-alias-border-l2,rgba(255,255,255,.12))}
+.crh-row.flat:first-child{border-top:none;padding-top:0}
+.crh-row-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.crh-name{font-size:14px;font-weight:600}
+.crh-badge{font-size:11px;line-height:16px;padding:0 6px;border-radius:var(--dsw-radius-xs,4px);border:.5px solid var(--dsw-alias-border-l2,rgba(255,255,255,.2));color:var(--dsw-alias-label-tertiary)}
+.crh-badge.on{color:var(--dsw-alias-state-success-primary,#4caf72);border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#4caf72) 50%,transparent)}
+.crh-badge.off{color:var(--dsw-alias-state-warn-primary,#e0a030);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#e0a030) 50%,transparent)}
+.crh-num{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.crh-big{font-size:17px;font-weight:600;line-height:24px}
+.crh-dim{font-size:12px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
+.crh-bar{position:relative;height:4px;border-radius:999px;background:rgba(127,127,127,.2);overflow:hidden}
+.crh-bar i{position:absolute;inset:0 auto 0 0;border-radius:999px;background:var(--dsw-alias-state-success-primary,#4caf72);transition:width .24s ease}
+.crh-bar i.warn{background:var(--dsw-alias-state-warn-primary,#e0a030)}
+.crh-bar i.low{background:var(--dsw-alias-label-error,#e05252)}
+.crh-meta{display:flex;gap:4px 12px;flex-wrap:wrap;font-size:12px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
+.crh-chips{display:flex;gap:6px;flex-wrap:wrap}
+.crh-chip{font-size:11px;line-height:18px;padding:0 8px;border-radius:var(--dsw-radius-xs,4px);background:rgba(127,127,127,.14);color:var(--dsw-alias-label-secondary);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.crh-chip b{font-weight:500;margin-left:4px;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}
+.crh-more{cursor:pointer;font-size:11px;color:var(--dsw-alias-link,var(--dsw-alias-brand-primary,#4f6ef7));background:none;border:none;padding:0;text-decoration:underline;text-underline-offset:2px;opacity:.85}
+.crh-more:hover{opacity:1}
+.crh-prov{display:flex;flex-direction:column;gap:8px;padding:10px 0 0 12px;border-top:.5px solid var(--dsw-alias-border-l2,rgba(255,255,255,.12));border-left:2px solid color-mix(in srgb,var(--dsw-alias-border-l2,rgba(255,255,255,.12)) 70%,transparent)}
+.crh-prov:first-child{border-top:none;padding-top:0}
+.crh-prov-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}
+.crh-err{padding:8px 12px;border-radius:var(--dsw-radius-sm,8px);background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e05252) 12%,transparent);border:.5px solid color-mix(in srgb,var(--dsw-alias-state-error-primary,#e05252) 40%,transparent);color:var(--dsw-alias-label-error,#e05252);font-size:12px;line-height:18px;word-break:break-all}
+.crh-empty{padding:16px 8px;text-align:center;font-size:12px;line-height:1.7;color:var(--dsw-alias-label-tertiary)}
+.crh-toast{position:absolute;left:clamp(16px,4vw,32px);right:clamp(16px,4vw,32px);bottom:12px;z-index:5;padding:8px 12px;border-radius:var(--dsw-radius-sm,8px);font-size:12px;line-height:18px;white-space:pre-wrap;word-break:break-word;background:var(--dsw-alias-toast-bg,rgba(76,141,255,.16));color:var(--dsw-alias-toast-label,inherit);border:.5px solid var(--dsw-alias-border-l2,rgba(255,255,255,.2));box-shadow:var(--dsw-shadow-lv3,0 2px 10px rgba(0,0,0,.18))}
+.crh-toast.err{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e05252) 14%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#e05252) 40%,transparent);color:var(--dsw-alias-label-error,#e05252)}
+.crh-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--dsw-alias-label-caption,var(--dsw-alias-label-tertiary));font-variant-numeric:tabular-nums}
+.crh-foot .stale{color:var(--dsw-alias-state-warn-primary,#e0a030)}
+.crh-dim.stale-warn,.crh-meta .crh-dim.stale-warn{color:var(--dsw-alias-state-warn-primary,#e0a030)}
+.crh-dim.stale-old,.crh-meta .crh-dim.stale-old{color:var(--dsw-alias-label-error,#e05252)}
+.crh-row.expired{opacity:.62}
+.crh-prov-head .crh-more{margin-left:auto}
+@container (max-width:520px){.crh-total{font-size:22px}.crh-big{font-size:16px}.crh-head{align-items:center}.crh-meta{gap:2px 10px}.crh-btn{padding:5px 10px}}
+@container (max-width:380px){.crh-total{font-size:19px}.crh-split{font-size:11px}.crh-big{font-size:15px}}
+`
+
+    const MODE_CSS = 'dsh-credits-hub: styles'
+
+    /* ── 小组件 ───────────────────────────────────────────── */
+
+    function Icon(props) {
+      const size = (props && props.size) || 16
+      return h(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.5,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true',
+        },
+        h('path', { d: 'M3 8.5A2.5 2.5 0 0 1 5.5 6h13A2.5 2.5 0 0 1 21 8.5v7A2.5 2.5 0 0 1 18.5 18h-13A2.5 2.5 0 0 1 3 15.5z' }),
+        h('path', { d: 'M3 10.5h18' }),
+        h('circle', { cx: 17.2, cy: 14.2, r: 1.15 }),
+      )
+    }
+
+    function Chips(props) {
+      const [open, setOpen] = useState(false)
+      const items = props.items
+      if (!Array.isArray(items) || items.length === 0) return null
+      const shown = open ? items : items.slice(0, props.limit || 4)
+      return h(
+        'div',
+        { className: 'crh-chips' },
+        shown.map((item, index) =>
+          h(
+            'span',
+            { className: 'crh-chip', key: `${item.name}-${index}`, title: item.title || '' },
+            item.name,
+            h('b', null, item.value),
+          ),
+        ),
+        items.length > (props.limit || 4)
+          ? h(
+              'button',
+              { type: 'button', className: 'crh-more', onClick: () => setOpen(!open) },
+              open ? t('收起', 'less') : t(`+${items.length - (props.limit || 4)} 项`, `+${items.length - (props.limit || 4)}`),
+            )
+          : null,
+      )
+    }
+
+    function WbAccount(props) {
+      const account = props.account
+      const credits = account.credits || {}
+      const checkin = credits.checkin
+      const expiring = credits.earliestExpiring
+      const packs = mergePacks(
+        credits.packages,
+        (pack) => pack.name || t('额度包', 'Pack'),
+        (pack) => pack.remain,
+      ).map((pack) => ({
+        name: pack.name,
+        value: fmt(pack.value),
+        title: t(`同名权益包合计 ${fmt(pack.value)}`, `sum ${fmt(pack.value)}`),
+      }))
+      return h(
+        'div',
+        { className: 'crh-row' },
+        h(
+          'div',
+          { className: 'crh-row-title' },
+          h('span', { className: 'crh-name' }, account.nickname),
+          h('span', { className: 'crh-dim' }, `${account.product || '?'} · ${account.realm || '?'}`),
+          account.enabled ? null : h('span', { className: 'crh-badge off' }, t('已停用', 'disabled')),
+          account.needRelogin ? h('span', { className: 'crh-badge off' }, t('需重登', 'relogin')) : null,
+          credits.isPaid ? h('span', { className: 'crh-badge on' }, t('付费', 'paid')) : null,
+        ),
+        h(
+          'div',
+          { className: 'crh-num' },
+          h('span', { className: 'crh-big' }, fmt(credits.remain)),
+          h('span', { className: 'crh-dim' }, `/ ${fmt(credits.size)} ${t('积分', 'credits')}`),
+        ),
+        h(
+          'div',
+          { className: 'crh-bar' },
+          h('i', { className: tone(credits.remain, credits.size), style: { width: `${pct(credits.remain, credits.size)}%` } }),
+        ),
+        h(
+          'div',
+          { className: 'crh-meta' },
+          checkin
+            ? h(
+                'span',
+                null,
+                checkin.todayCheckedIn
+                  ? t(`签到 已领 · 连续 ${checkin.streakDays} 天`, `checked in · ${checkin.streakDays}d streak`)
+                  : t('签到 未领', 'not checked in'),
+                checkin.todayCredit ? t(` · 今日 +${fmt(checkin.todayCredit)}`, ` · +${fmt(checkin.todayCredit)} today`) : '',
+              )
+            : null,
+          expiring
+            ? h('span', null, t('最近到期 ', 'expiring ') + expiring.name, ` · ${fmt(expiring.remain)} · ${daysText(expiring.daysLeft)}`)
+            : null,
+          credits.updatedIso
+            ? h(
+                'span',
+                { className: `crh-dim${freshClass(Date.parse(credits.updatedIso))}`, title: credits.updatedIso },
+                t('更新 ', 'updated ') + isoTime(credits.updatedIso),
+              )
+            : null,
+        ),
+        account.lastError ? h('div', { className: 'crh-err' }, account.lastError) : null,
+        h(Chips, { items: packs, limit: 4 }),
+      )
+    }
+
+    function OfmProvider(props) {
+      const provider = props.provider
+      const rows = Array.isArray(provider.rows) ? provider.rows : []
+      // 一个渠道常挂 2-3 个账号，全展开会把整页顶出屏幕；默认只看第一个，其余按需展开。
+      const [open, setOpen] = useState(false)
+      const shown = open ? rows : rows.slice(0, 1)
+      const hidden = rows.length - shown.length
+      return h(
+        'div',
+        { className: 'crh-prov' },
+        h(
+          'div',
+          { className: 'crh-prov-head' },
+          h('span', null, provider.provider),
+          h('span', { className: 'crh-dim' }, `${fmt(provider.total)} ${provider.unit}`),
+          provider.ok ? null : h('span', { className: 'crh-badge off' }, t('查询失败', 'failed')),
+          provider.at
+            ? h(
+                'span',
+                { className: `crh-dim${freshClass(provider.at)}`, title: t('渠道台账的采集时间', 'ledger time') },
+                when(provider.at),
+              )
+            : null,
+          rows.length > 1
+            ? h(
+                'button',
+                { type: 'button', className: 'crh-more', onClick: () => setOpen(!open) },
+                open ? t('收起', 'less') : t(`+${rows.length - 1} 个账号`, `+${rows.length - 1}`),
+              )
+            : null,
+        ),
+        rows.length === 0
+          ? h('div', { className: 'crh-empty' }, t('没有可用的余额记录', 'no balance row'))
+          : shown.map((row, index) => {
+              const dead = isExpired(row.expiresAt)
+              return h(
+                'div',
+                { className: `crh-row flat${dead ? ' expired' : ''}`, key: `${row.accountId}-${index}` },
+                h(
+                  'div',
+                  { className: 'crh-row-title' },
+                  h('span', { className: 'crh-name' }, row.nickname),
+                  row.enabled ? null : h('span', { className: 'crh-badge off' }, t('停用', 'disabled')),
+                  dead
+                    ? h('span', { className: 'crh-badge off' }, t('已过期', 'expired'))
+                    : row.refreshable
+                      ? h('span', { className: 'crh-badge' }, t('可刷新', 'refreshable'))
+                      : null,
+                  row.expiresAt
+                    ? h(
+                        'span',
+                        { className: `crh-dim${dead ? ' stale-old' : ''}` },
+                        (dead ? t('已于 ', 'expired ') : t('到期 ', 'exp ')) + when(row.expiresAt),
+                      )
+                    : null,
+                ),
+                h(
+                  'div',
+                  { className: 'crh-num' },
+                  h('span', { className: 'crh-big' }, fmt(row.remaining)),
+                  h('span', { className: 'crh-dim' }, `/ ${fmt(row.total)} ${row.unit}`),
+                ),
+                h(
+                  'div',
+                  { className: 'crh-bar' },
+                  h('i', { className: tone(row.remaining, row.total), style: { width: `${pct(row.remaining, row.total)}%` } }),
+                ),
+                row.error ? h('div', { className: 'crh-err' }, row.error) : null,
+                h(Chips, {
+                  items: mergePacks(
+                    row.packages,
+                    (pack) => pack.name || t('额度', 'quota'),
+                    (pack) => pack.remaining,
+                  ).map((pack) => ({
+                    name: pack.name,
+                    value: fmt(pack.value),
+                    title: t(`同名额度合计 ${fmt(pack.value)}`, `sum ${fmt(pack.value)}`),
+                  })),
+                  limit: 3,
+                }),
+              )
+            }),
+      )
+    }
+
+    /** DSH 里真正在用的提供商（profile 声明的那几个，如 qianwen）。 */
+    function LlmProvider(props) {
+      const item = props.item
+      return h(
+        'div',
+        { className: 'crh-row' },
+        h(
+          'div',
+          { className: 'crh-row-title' },
+          h('span', { className: 'crh-name' }, item.id),
+          item.isDefault ? h('span', { className: 'crh-badge on' }, t('当前默认', 'default')) : null,
+          item.api ? h('span', { className: 'crh-dim' }, item.api) : null,
+          item.keyPresent
+            ? h('span', { className: 'crh-badge on' }, t('密钥已填', 'key set'))
+            : h('span', { className: 'crh-badge off' }, t('无密钥', 'no key')),
+        ),
+        h(
+          'div',
+          { className: 'crh-meta' },
+          h('span', null, item.baseUrl || '—'),
+          item.modelCount ? h('span', null, t(`模型 ${item.modelCount} 个`, `${item.modelCount} models`)) : null,
+          item.apiKeyEnv ? h('span', null, `${item.apiKeyEnv}${item.keySource === 'env' ? ' · 环境变量' : ''}`) : null,
+          item.keyPresent
+            ? h('span', { title: t('只显示前后几位', 'masked') }, `${item.keyMask}${item.keyLength ? t(` · ${item.keyLength} 字符`, ` · ${item.keyLength} chars`) : ''}`)
+            : null,
+        ),
+      )
+    }
+
+    /** OFM 的「自定义 API 订阅」（如把本地 8788 伪装成一个 OpenAI 接口）。 */
+    function OfmSubscription(props) {
+      const item = props.item
+      return h(
+        'div',
+        { className: 'crh-row' },
+        h(
+          'div',
+          { className: 'crh-row-title' },
+          h('span', { className: 'crh-name' }, item.label),
+          h('span', { className: 'crh-dim' }, item.format || item.provider || 'api'),
+          item.enabled ? h('span', { className: 'crh-badge on' }, t('启用', 'on')) : h('span', { className: 'crh-badge off' }, t('停用', 'off')),
+        ),
+        h(
+          'div',
+          { className: 'crh-meta' },
+          h('span', null, item.baseUrl || '—'),
+          h('span', null, t(`模型 ${item.modelCount} 个`, `${item.modelCount} models`)),
+          h('span', null, item.keyPresent ? `${t('密钥', 'key')} ${item.keyMask}` : t('未配置密钥', 'no key')),
+          item.updatedAt ? h('span', null, when(item.updatedAt)) : null,
+        ),
+      )
+    }
+
+    function Providers(props) {
+      const dsh = props.dsh || []
+      const subs = props.subs || []
+      if (dsh.length === 0 && subs.length === 0) {
+        return h('div', { className: 'crh-empty' }, t('还没有填入任何提供商密钥', 'no provider key configured'))
+      }
+      return h(
+        'div',
+        { className: 'crh-prov-list' },
+        dsh.length > 0
+          ? h('div', { className: 'crh-group-label' }, t('DSH 提供商', 'DSH providers'))
+          : null,
+        dsh.map((item) => h(LlmProvider, { key: item.id, item })),
+        subs.length > 0
+          ? h('div', { className: 'crh-group-label' }, t('OFM 自定义订阅', 'OFM subscriptions'))
+          : null,
+        subs.map((item) => h(OfmSubscription, { key: item.id || item.label, item })),
+      )
+    }
+
+    /* ── 主面板 ───────────────────────────────────────────── */
+
+    function Dashboard() {
+      const [data, setData] = useState(null)
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [claiming, setClaiming] = useState(false)
+      const [toast, setToast] = useState(null)
+      const mounted = useRef(true)
+      const rootRef = useRef(null)
+
+      // `main` 席位的高度链不一定把面板夹在窗口内：一旦宿主是「auto 高度 + 外层裁剪」，
+      // 面板会被撑出屏幕且没有滚动条。这里按「窗口底边 - 面板顶边」给一个 max-height 兜底，
+      // 内容超长时 .crh-scroll 就能真正滚起来（宿主已约束高度时这条是空操作）。
+      useEffect(() => {
+        const el = rootRef.current
+        if (!el || typeof window === 'undefined') return undefined
+        const sync = () => {
+          const top = el.getBoundingClientRect().top
+          const available = (window.innerHeight || 0) - Math.max(0, top)
+          if (available > 160) el.style.maxHeight = `${Math.round(available)}px`
+        }
+        sync()
+        window.addEventListener('resize', sync)
+        return () => window.removeEventListener('resize', sync)
+      }, [])
+
+      const load = useCallback(async (force) => {
+        setBusy(true)
+        try {
+          const next = await getJson(apiUrl(`status${force ? '?refresh=1' : ''}`))
+          if (!mounted.current) return
+          setData(next)
+          setError('')
+        } catch (cause) {
+          if (!mounted.current) return
+          setError(String((cause && cause.message) || cause))
+        } finally {
+          if (mounted.current) setBusy(false)
+        }
+      }, [])
+
+      useEffect(() => {
+        mounted.current = true
+        load(false)
+        const timer = setInterval(() => {
+          if (typeof document !== 'undefined' && document.hidden) return
+          load(false)
+        }, POLL_MS)
+        return () => {
+          mounted.current = false
+          clearInterval(timer)
+        }
+      }, [load])
+
+      const claim = useCallback(async () => {
+        setClaiming(true)
+        setToast({ text: t('正在领取…', 'claiming…') })
+        try {
+          const result = await getJson(apiUrl('claim'), { method: 'POST', body: JSON.stringify({}) })
+          if (!mounted.current) return
+          if (result.snapshot) setData(result.snapshot)
+          const lines = (result.results || []).map((item) =>
+            item.ok
+              ? `✓ ${item.nickname} ${item.msg || t('已领取', 'claimed')}`
+              : `· ${item.nickname} ${item.error || item.msg || t('未领取', 'not claimed')}`,
+          )
+          if (!result.ok) lines.unshift(`✗ ${result.error || `HTTP ${result.status}`}`)
+          if (lines.length === 0) lines.push(t('没有可签到的账户', 'no account to check in'))
+          const failed = result.ok === false || (result.results || []).some((item) => !item.ok)
+          setToast({ text: lines.join('\n'), err: failed })
+        } catch (cause) {
+          if (mounted.current) setToast({ text: `✗ ${String((cause && cause.message) || cause)}`, err: true })
+        } finally {
+          if (mounted.current) setClaiming(false)
+        }
+      }, [])
+
+      const totals = (data && data.totals) || { remain: 0, wb: 0, ofm: 0 }
+      const wb = data && data.wb
+      const ofm = data && data.ofm
+      const providers = data && data.providers
+      const wbAccounts = (wb && wb.accounts) || []
+      const ofmProviders = (ofm && ofm.providers) || []
+      const ofmPending = (ofm && ofm.pending) || []
+      const checkin = ofm && ofm.checkin
+      const providerItems = (providers && providers.items) || []
+      const llmItems = (data && data.llm && data.llm.items) || []
+      const checkinReady = wbAccounts.some((account) => account.enabled && (account.credits.checkin ? !account.credits.checkin.todayCheckedIn : true))
+
+      const updated = useMemo(() => (data && data.at ? when(data.at) : ''), [data])
+      // 数据比两轮轮询还旧 → 标黄，避免把旧数字当成实时值
+      const stale = Boolean(data && data.at && Date.now() - Number(data.at) > POLL_MS * 2 + 5000)
+
+      return h(
+        'div',
+        { className: 'crh-root', ref: rootRef },
+        h(
+          'div',
+          { className: 'crh-scroll' },
+          h(
+            'div',
+            { className: 'crh-head' },
+            h('span', { className: 'crh-total' }, fmt(totals.remain), h('small', null, t('合计额度', 'total'))),
+            h(
+              'span',
+              { className: 'crh-split' },
+              h('span', null, '8788 ', h('b', null, fmt(totals.wb))),
+              h('span', null, 'OFM ', h('b', null, fmt(totals.ofm))),
+            ),
+            h(
+              'div',
+              { className: 'crh-actions' },
+              h(
+                'button',
+                { type: 'button', className: 'crh-btn', onClick: () => load(true), disabled: busy },
+                busy ? t('刷新中…', 'loading…') : t('刷新', 'refresh'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'crh-btn primary',
+                  onClick: claim,
+                  disabled: claiming || !checkinReady,
+                  title: checkinReady ? '' : t('今天能领的都领过了', 'all claimed today'),
+                },
+                claiming
+                  ? t('领取中…', 'claiming…')
+                  : checkinReady
+                    ? t('一键领取积分', 'claim credits')
+                    : t('今日已领完', 'all claimed'),
+              ),
+            ),
+          ),
+          error !== '' ? h('div', { className: 'crh-err' }, error) : null,
+          h(
+            'div',
+            { className: 'crh-sec' },
+            h(
+              'div',
+              { className: 'crh-sec-head' },
+              t('8788 面板账户', '8788 panel accounts'),
+              h('span', { className: 'pill' }, `${wbAccounts.length} ${t('个', 'accounts')}`),
+              wb && wb.baseUrl ? h('span', { className: 'pill' }, wb.baseUrl) : null,
+            ),
+            h(
+              'div',
+              { className: 'crh-sec-body' },
+              wb && wb.ok === false ? h('div', { className: 'crh-err' }, wb.error || t('读取失败', 'read failed')) : null,
+              wbAccounts.length === 0
+                ? wb && wb.ok === false
+                  ? null
+                  : h('div', { className: 'crh-empty' }, t('8788 里还没有账户', 'no account in 8788'))
+                : wbAccounts.map((account) => h(WbAccount, { key: account.uid, account })),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'crh-sec' },
+            h(
+              'div',
+              { className: 'crh-sec-head' },
+              t('Our Free Model 渠道账号', 'Our Free Model channels'),
+              h('span', { className: 'pill' }, `${ofmProviders.length} ${t('渠道', 'channels')}`),
+              checkin && checkin.lastDate
+                ? h('span', { className: 'pill' }, t(`自动签到 ${checkin.lastDate}`, `auto ${checkin.lastDate}`))
+                : null,
+            ),
+            h(
+              'div',
+              { className: 'crh-sec-body' },
+              ofm && ofm.ok === false ? h('div', { className: 'crh-err' }, ofm.error || t('读取失败', 'read failed')) : null,
+              ofmProviders.length === 0
+                ? h('div', { className: 'crh-empty' }, t('没有渠道台账', 'no channel ledger'))
+                : ofmProviders.map((provider) => h(OfmProvider, { key: provider.provider, provider })),
+              ofmPending.length > 0
+                ? h(
+                    'div',
+                    { className: 'crh-chips' },
+                    ofmPending.map((item) => h('span', { className: 'crh-chip', key: item.accountId }, `${item.provider} · ${item.nickname}`)),
+                  )
+                : null,
+              checkin && checkin.lastResult ? h('div', { className: 'crh-dim' }, checkin.lastResult) : null,
+            ),
+          ),
+          h(
+            'div',
+            { className: 'crh-sec' },
+            h(
+              'div',
+              { className: 'crh-sec-head' },
+              t('已填入的提供商 API 密钥', 'Provider API keys'),
+              llmItems.length > 0 ? h('span', { className: 'pill' }, `DSH ${llmItems.length}`) : null,
+              providerItems.length > 0 ? h('span', { className: 'pill' }, t(`订阅 ${providerItems.length}`, `subs ${providerItems.length}`)) : null,
+            ),
+            h(
+              'div',
+              { className: 'crh-sec-body' },
+              h(Providers, { dsh: llmItems, subs: providerItems }),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'crh-foot' },
+            updated ? h('span', { className: stale ? 'stale' : undefined }, t('数据时间 ', 'as of ') + updated) : null,
+            stale ? h('span', { className: 'stale' }, t('可能已过期', 'may be stale')) : null,
+            h('span', null, t(`每 ${Math.round(POLL_MS / 1000)} 秒自动刷新`, `auto refresh ${Math.round(POLL_MS / 1000)}s`)),
+          ),
+        ),
+        toast ? h('div', { className: `crh-toast${toast.err ? ' err' : ''}` }, toast.text) : null,
+      )
+    }
+
+    /* ── 注册 ─────────────────────────────────────────────── */
+
+    // Cordis 的 effect 会把回调返回值当 disposer：若拿到 thenable 就一直等它，
+    // fiber 会停在 LOADING，整个 web boot 直接抛错（2026-10-29 真实崩溃原因）。
+    // 所以这里只允许返回函数，Promise 一律丢弃。
+    function toDisposer(value) {
+      if (typeof value === 'function') return value
+      if (value !== null && typeof value === 'object' && typeof value.dispose === 'function') {
+        return () => value.dispose()
+      }
+      return undefined
+    }
+
+    function safeRegister(ctx, slots, props, component, label) {
+      ctx.effect(() => {
+        const disposers = []
+        const keep = (value) => {
+          const dispose = toDisposer(value)
+          if (dispose !== undefined) disposers.push(dispose)
+        }
+        try {
+          keep(slots.register(props, component))
+        } catch (error) {
+          // 席位还没定义（侧栏懒挂载）时 register 会拒绝；退到 inject 等席位可用，
+          // 但绝不把 inject 的返回值交回 effect。
+          try {
+            const pending = slots.inject(props.name, () => keep(slots.register(props, component)))
+            const dispose = toDisposer(pending)
+            if (dispose !== undefined) disposers.push(dispose)
+          } catch (nested) {
+            console.warn('[dsh-credits-hub] 注册失败：' + props.name, nested)
+          }
+        }
+        return () => {
+          for (const dispose of disposers.splice(0)) {
+            try {
+              dispose()
+            } catch (error) {
+              console.warn('[dsh-credits-hub] 卸载失败', error)
+            }
+          }
+        }
+      }, label)
+    }
+
+    const exports = { name: 'dsh-credits-hub' }
+
+    // 关键：不要在插件顶层声明 inject: ['slots']。
+    //
+    // Web boot 的激活校验（见 index-*.js 的 IZ 函数）会在 entries 启动后立刻检查每个
+    // entry 的 fiber 状态。若把 slots 写进 inject，而 slots 服务在 entry 启动之后才
+    // provide，fiber 会先 PENDING、再进 LOADING 重载一次——校验恰好落在这个窗口里，
+    // 就会报 `dsh-credits-hub: loading` 并让整个界面起不来。
+    //
+    // 所以父 fiber 不声明依赖（立刻 ACTIVE），另开一个子作用域去等 slots。
+    exports.inject = []
+
+    exports.apply = function apply(ctx) {
+      try {
+        ctx.effect(() => {
+          if (typeof document === 'undefined' || document === null || typeof document.head === 'undefined') {
+            return () => {}
+          }
+          const style = document.createElement('style')
+          style.setAttribute('data-dsh-credits-hub', 'styles')
+          style.textContent = STYLES
+          document.head.appendChild(style)
+          return () => {
+            if (style.parentNode) style.parentNode.removeChild(style)
+          }
+        }, MODE_CSS)
+
+        ctx.inject(['slots'], (scoped) => {
+          try {
+            const slots = scoped.get('slots', false)
+            if (slots === undefined || slots === null) return () => {}
+
+            safeRegister(
+              scoped,
+              slots,
+              { name: 'main', key: PANEL_ID },
+              () => h(Dashboard),
+              'dsh-credits-hub: main panel',
+            )
+
+            // 侧栏图标：`sidebar.panellist` 是 list 席位，注册元数据带 id/order/label，
+            // 按钮由侧栏自己画；组件拿到 ownerProps { size, active }。点击后侧栏把
+            // `main` 面板切到同名 id，所以 id 必须与上面 main 的 key 一致。
+            safeRegister(
+              scoped,
+              slots,
+              { name: 'sidebar.panellist', id: PANEL_ID, order: 15, label: () => t('积分', 'Credits') },
+              (owner) => h(Icon, { size: (owner && owner.size) || 16, active: !!(owner && owner.active) }),
+              'dsh-credits-hub: sidebar entry',
+            )
+          } catch (error) {
+            console.error('[dsh-credits-hub] 席位注册失败', error)
+          }
+          return () => {}
+        })
+      } catch (error) {
+        // 兜底：插件自身出问题也不能把整个 web boot 拖崩。
+        console.error('[dsh-credits-hub] 插件初始化失败', error)
+      }
+    }
+
+      return exports
+    })()
+
     exports.__internal = { routeUrl }
     return module.exports
   },
