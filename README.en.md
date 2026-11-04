@@ -65,7 +65,7 @@ worth it is the correct default.
 
 ### 3. Sidebar card
 
-A new **Endpoint quotas** card in DSH's native right sidebar, showing each channel's **remaining credits** and live consumption.
+A new **Quotas & Credits** card in DSH's native right sidebar, showing each channel's **remaining credits** and live consumption.
 
 **Balance is a property of the channel account, not of the model.** The dozens of models under one channel share a single credit pool, so the card draws one row per channel (expandable to per-account detail) instead of repeating the same number for every model — which would only produce a wall of "quota unknown". Model-level usage is folded away in the secondary **Model usage detail** section, collapsed by default.
 
@@ -83,10 +83,10 @@ When the fallback switches endpoints you need to know why. Three blocks in the c
 
 ## The UI
 
-Right sidebar → **Endpoint quotas**. One tab, three segments:
+Right sidebar → **Quotas & Credits**. One tab, three segments:
 
 ```
-┌─ Endpoint quotas ──────────────────────┐
+┌─ Quotas & Credits ─────────────────────┐
 │ Quotas │ Credits │ 8788                │  ← segmented switch
 ├────────────────────────────────────────┤
 │ ⚠ below 20%  TRAE 8%                  │  ← warning strip (optional)
@@ -173,7 +173,7 @@ Hence the manual steps above are the proper route on desktop. (The in-app plugin
 
 ## Quick start
 
-1. Restart DSH and open **Endpoint quotas** in the right sidebar.
+1. Restart DSH and open **Quotas & Credits** in the right sidebar.
 2. Click **Sync** — the plugin reads the endpoint list and historical usage from on-disk files.
 
 | Data source | Path | What it provides |

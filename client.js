@@ -685,7 +685,7 @@ window.__ModuleLoader__.load({
       ctx.effect(() => tabs.register({
         id: TAB_ID_PKG,
         kind: TAB_KIND,
-        title: () => t('接口额度', 'Endpoint quotas'),
+        title: () => t('额度与积分', 'Quotas & Credits'),
         // guide 条目 id 必填：缺了它注册不报错，但宿主会把 entryId: undefined
         // 传给 sidebar.right.tab.guide.entry 席位（静默降级）。
         guide: [{ id: TAB_ID_PKG, order: TAB_ORDER, title: () => t('接口额度', 'Endpoint quotas') }],
