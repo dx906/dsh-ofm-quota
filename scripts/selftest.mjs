@@ -1,7 +1,7 @@
 /**
  * 离线自检：不启动宿主，直接在一个假 ctx 上跑 index.js 的运行时。
  *
- * 覆盖 18 组（编号见文件内的 `── N.` 注释）：
+ * 覆盖 19 组（编号见文件内的 `── N.` 注释）：
  *   1. `llm/stream` 旁听 usage、流原样透传
  *   2. 同名备用接口优先 / `-free` 归一 / 官方路由排除
  *   3. 官方兜底默认关闭（null）/ 显式开启 / 必须能再关掉
@@ -20,6 +20,7 @@
  *  16. 契约审计三条（顺序 / 二次 next / 未 inject 抛错）
  *  17. 死代码审计四条（账号累加 / 解除冷却 / 失败回写 / reset）
  *  18. 按来源核对清单（自述清单差集删除 / 探测失败不删 / 空清单不删）
+ *  19. 按来源声明显示（catalog 与探测都算声明 / 只被调用过的不算 / 凭证过期不算可用）
  *
  * 跑法：node scripts/selftest.mjs（或 pnpm test:host）
  */
@@ -1183,6 +1184,88 @@ async function main() {
         assert.ok(keys.includes('wb-proxy/keep-model'), '空清单不得被当成「全删」的依据')
         assert.deepEqual(report.reconcile.removed, [])
       }
+    } finally {
+      globalThis.fetch = realFetch
+      process.env.DSH_HOME = tmpHome
+    }
+  }
+
+  // #region hidden ── 19. 按来源声明显示：只有来源自述的接口才算数 ──
+  {
+    const realFetch = globalThis.fetch
+    const home = path.join(tmpHome, 'declared-home')
+    fs.mkdirSync(path.join(home, 'our-free-model'), { recursive: true })
+    fs.mkdirSync(path.join(home, 'channel-pack'), { recursive: true })
+    // Our Free Model 的 catalog 声明一个接口。
+    fs.writeFileSync(path.join(home, 'our-free-model', 'catalog.json'), JSON.stringify({
+      version: 1,
+      at: Date.now(),
+      entries: ['declared-by-catalog-free'],
+      sealIds: [],
+      kiloRows: [],
+    }))
+    // 三个渠道账号：wb-proxy 有效；trae 凭证已过期 187 小时；loomy 一个过期一个还有效。
+    const nowMs = Date.now()
+    fs.writeFileSync(path.join(home, 'channel-pack', 'state.json'), JSON.stringify({
+      accounts: [
+        { id: 'wb-1', provider: 'wb-proxy', nickname: 'live', enabled: true, expiresAt: nowMs + 86400_000 },
+        { id: 'trae-1', provider: 'trae', nickname: 'stale', enabled: true, expiresAt: nowMs - 187 * 3600_000 },
+        { id: 'loomy-1', provider: 'loomy', nickname: 'old', enabled: true, expiresAt: nowMs - 4 * 3600_000 },
+        { id: 'loomy-2', provider: 'loomy', nickname: 'fresh', enabled: true, expiresAt: nowMs + 13 * 3600_000 },
+      ],
+    }))
+    process.env.DSH_HOME = home
+    // WB Proxy 自述只有一个接口。
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      async json() { return { data: [{ id: 'declared-by-probe' }] } },
+    })
+    try {
+      const holder = createFakeCtx()
+      const inst = plugin.apply(holder.ctx, {})
+      // 只在账本里被调用过、没有任何来源声明它 —— 这就是「历史调用痕迹」。
+      inst.runtime.upsertEndpoint('codearts', 'deepseek-v4.1-flash', { lane: 'channel' })
+      // 被调用过，且 WB Proxy 的自述清单里确实有它 —— 这是「真接口」。
+      // 探测不会凭空给没出现过的接口建条目：面板是额度面板，没调用过的接口
+      // 没有额度可看。探测只负责「判定 + 清洗」。
+      inst.runtime.upsertEndpoint('wb-proxy', 'declared-by-probe', { lane: 'channel' })
+      await inst.runtime.syncCatalog()
+      const status = inst.runtime.buildStatus()
+
+      const trace = status.endpoints.find(row => row.provider === 'codearts')
+      assert.ok(trace !== undefined, '只被调用过的接口仍要在索引里（只是不显示在主清单）')
+      assert.equal(trace.declared, false,
+        '没有任何来源声明它的接口必须是 declared:false，否则调用痕迹又混进主清单')
+
+      const fromCatalog = status.endpoints.find(row => row.provider === 'our-free-model')
+      assert.ok(fromCatalog !== undefined, 'catalog 里的接口必须进索引')
+      assert.equal(fromCatalog.declared, true, 'catalog 声明的接口必须是 declared:true')
+
+      const fromProbe = status.endpoints.find(row => row.model === 'declared-by-probe')
+      assert.ok(fromProbe !== undefined, '调用过的接口必须留在索引里')
+      assert.equal(fromProbe.declared, true, '/v1/models 自述里有的接口同样算「声明过」')
+
+      assert.ok(status.totals.declared >= 2, `声明条数应至少 2（实际 ${status.totals.declared}）`)
+      assert.ok(status.totals.undeclared >= 1, `痕迹条数应至少 1（实际 ${status.totals.undeclared}）`)
+      assert.equal(status.totals.declared + status.totals.undeclared,
+        status.endpoints.length, '声明与痕迹必须正好覆盖全部条目，不重不漏')
+
+      const card = provider => status.channels.find(item => item.provider === provider)
+      const trae = card('trae')
+      assert.ok(trae !== undefined, '过期渠道仍要出现在渠道清单里（用户得知道它过期了）')
+      assert.equal(trae.expiredAccounts, 1, '过期账号要如实计数')
+      assert.equal(trae.enabled, false, '账号凭证全过期就不能算「可用渠道」')
+
+      const loomy = card('loomy')
+      assert.equal(loomy.expiredAccounts, 1, 'loomy 有一个过期账号')
+      assert.equal(loomy.liveAccounts, 1, 'loomy 还有一个有效账号')
+      assert.equal(loomy.enabled, true,
+        '只要还有未过期的启用账号，这个渠道仍算可用——不能因为一个过期账号整组判死')
+
+      assert.equal(card('wb-proxy').enabled, true, '未过期渠道必须可用')
+      assert.ok(card('wb-proxy').declaredModels >= 1,
+        '渠道卡要报「来源声明了几条」，否则用户无法判断这个渠道究竟能用什么')
     } finally {
       globalThis.fetch = realFetch
       process.env.DSH_HOME = tmpHome

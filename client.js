@@ -398,6 +398,10 @@ window.__ModuleLoader__.load({
         total: summable ? values.reduce((sum, value) => sum + value, 0) : 0,
         unit: units.length === 1 ? units[0] : '',
         endpoints: Number(status?.totals?.endpoints) || 0,
+        // 「声明」是来源自己列的清单，「痕迹」是本机调用留下的。两者之和才是
+        // 索引里的条目数——但面对面报数时只该报前者。
+        declared: Number(status?.totals?.declared) || 0,
+        undeclared: Number(status?.totals?.undeclared) || 0,
         known: Number(status?.totals?.known) || 0,
         todayRequests: daily.length > 0 ? today : (Number(status?.totals?.calls) || 0),
         failures: Array.isArray(status?.failures) ? status.failures.length : 0,
@@ -440,6 +444,15 @@ window.__ModuleLoader__.load({
           createElement('span', { className: 'ofmq-lane' }, accountLine),
           card.enabled === false
             ? createElement('span', { className: 'ofmq-lane', style: { opacity: 0.55 } }, t('已停用', 'disabled'))
+            : null,
+          // 凭证过期与「停用」是两件事：账号还 enabled，只是凭证早就到期了。
+          // 之前面板只看 enabled，于是三个 187 小时前就过期的 CodeArts 账号
+          // 一直被画成可用渠道。这里把过期说清楚，别让人以为它还能用。
+          card.expiredAccounts > 0
+            ? createElement('span', { className: 'ofmq-lane', style: { opacity: 0.55 } },
+                card.liveAccounts > 0
+                  ? t(`${card.expiredAccounts} 个账号凭证已过期`, `${card.expiredAccounts} expired`)
+                  : t('凭证已过期 · 需重新登录', 'credentials expired — sign in again'))
             : null,
         ),
         // 答案位：还剩多少。三种状态都占这一行（数值 / 整行提示），卡片高度
@@ -584,6 +597,8 @@ window.__ModuleLoader__.load({
       // 首屏只留「总额度 + 三组来源」；低频的两块（用量趋势、多车道切换）收进折叠。
       const [showUsage, setShowUsage] = useState(false)
       const [showLanes, setShowLanes] = useState(false)
+      // 「来源没声明、只在本机留下调用痕迹」的接口单独收着，默认不展开。
+      const [showTraces, setShowTraces] = useState(false)
 
       const rows = useMemo(() => {
         const all = Array.isArray(status?.endpoints) ? status.endpoints : []
@@ -601,6 +616,20 @@ window.__ModuleLoader__.load({
           return String(a.model).localeCompare(String(b.model))
         })
       }, [status, filter])
+
+      /**
+       * 「来源提供什么接口就显示什么接口」。
+       *
+       * 主清单只放 `declared === true` 的条目——那些是被 OFM catalog.json 或
+       * WB Proxy /v1/models 明确列出来的。剩下的是历史调用痕迹：本机确实打过它，
+       * 但没有任何来源在声明它（codearts 就是典型：3 个账号 187 小时前就过期，
+       * 上游清单里根本没有它，账本里却还留着 576 次调用）。
+       *
+       * 这些痕迹不该消失——它们是「这个接口曾经能用」的证据，也是排查时的线索——
+       * 但也不该冒充「现在可用的接口」。所以收进单独的折叠组，默认关闭。
+       */
+      const declaredRows = useMemo(() => rows.filter(row => row.declared === true), [rows])
+      const undeclaredRows = useMemo(() => rows.filter(row => row.declared !== true), [rows])
 
       const run = async (name, fn) => {
         setBusy(name)
@@ -711,7 +740,11 @@ window.__ModuleLoader__.load({
           ...totalSources.map((text, index) => createElement('span', { key: text },
             index === 0 ? text : ` · ${text}`))),
         createElement('div', { className: 'ofmq-total-meta' },
-          `${channelCards.length} ${t('个渠道', 'channels')} · ${kpiData.endpoints} ${t('条接口', 'endpoints')}`
+          `${channelCards.length} ${t('个渠道', 'channels')}`
+          // 这里报的是「来源声明了几条」，不是「索引里躺着几条」。后者含历史
+          // 调用痕迹，把它当接口数报出去，等于把已经消失的接口算成现役。
+          + ` · ${kpiData.declared} ${t('条接口', 'declared')}`
+          + (kpiData.undeclared > 0 ? ` ${t(`（另有 ${kpiData.undeclared} 条历史痕迹）`, ` (+${kpiData.undeclared} traces)`)}` : '')
           + ` · ${t('今日', 'today')} ${formatNumber(kpiData.todayRequests)}`,
         ),
         sourceNote,
@@ -739,17 +772,37 @@ window.__ModuleLoader__.load({
 
       // 次级视图：模型级用量。外层「用量与趋势」折叠已经负责开关，这里不再套
       // 第二层折叠——两层开关只会让人多点一次。47 行靠自己滚动，不把整页顶长。
-      const modelList = rows.length === 0
-        ? null
+      const searchBox = createElement('input', {
+        className: 'ofmq-btn ofmq-search',
+        placeholder: t('搜索模型 / 接口…', 'filter models…'),
+        value: filter,
+        onChange: event => setFilter(event.target.value),
+      })
+
+      const modelList = declaredRows.length === 0
+        ? createElement('div', { className: 'ofmq-list' },
+            searchBox,
+            createElement('div', { className: 'ofmq-empty' },
+              rows.length === 0
+                ? t('还没有任何接口。点右上角「刷新」读一次清单。', 'No endpoints yet — press Refresh.')
+                : t('来源清单里没有匹配的接口。', 'No declared endpoint matches.')))
         : createElement('div', { className: 'ofmq-folds-scroll' },
-            createElement('input', {
-              className: 'ofmq-btn ofmq-search',
-              placeholder: t('搜索模型 / 接口…', 'filter models…'),
-              value: filter,
-              onChange: event => setFilter(event.target.value),
-            }),
+            searchBox,
             createElement('div', { className: 'ofmq-list' },
-              rows.map(row => createElement(QuotaRow, { key: row.key, row }))),
+              declaredRows.map(row => createElement(QuotaRow, { key: row.key, row }))),
+          )
+
+      // 历史调用痕迹：本机打过、但没有任何来源在声明它（来源清单里没有、或那个
+      // 来源本机核对不到）。默认折叠——它是证据，不是可用接口。
+      const traceList = undeclaredRows.length === 0
+        ? null
+        : createElement('div', null,
+            createElement('div', { className: 'ofmq-group-note', style: { marginBottom: '6px' } },
+              t('这些接口没有任何来源在声明，只在本机留下过调用记录；上游是否还提供，在这里无法核对。',
+                'No source declares these — only call records remain locally.')),
+            createElement('div', { className: 'ofmq-folds-scroll' },
+              createElement('div', { className: 'ofmq-list' },
+                undeclaredRows.map(row => createElement(QuotaRow, { key: row.key, row })))),
           )
 
       // 三组按来源分：WB Proxy 账户 / Our Free Model 渠道 / 已填入的提供商密钥。
@@ -965,6 +1018,8 @@ window.__ModuleLoader__.load({
           t('用量与趋势', 'usage & trend'), `${daily.length} ${t('天', 'days')}`, [trend, modelList]),
         fold(showLanes, () => setShowLanes(value => !value),
           t('多车道与切换', 'lanes & switches'), '', [compare, recent, failures, fallbackRow]),
+        traceList === null ? null : fold(showTraces, () => setShowTraces(value => !value),
+          t('历史调用痕迹', 'call traces'), `${undeclaredRows.length} ${t('条', 'items')}`, [traceList]),
       )
     }
 

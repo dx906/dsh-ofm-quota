@@ -435,4 +435,60 @@ if (typeof summarizeKpi !== 'function') throw new Error('client 必须暴露 sum
     'WB Proxy 页是独立一页，留白要自己给，否则 iframe 贴边')
 }
 
+// ── 按来源声明显示：主清单只给来源自己声明的接口，其余收进「历史调用痕迹」 ──
+{
+  const declaredAt = source.indexOf('const declaredRows = ')
+  assert(declaredAt >= 0, '找不到主清单的取数（declaredRows）')
+  const declaredLine = source.slice(declaredAt, source.indexOf('\n', declaredAt))
+  assert(declaredLine.includes('row.declared === true'),
+    '主清单必须只取来源声明过的接口，否则调用痕迹又混进来')
+
+  const undeclaredAt = source.indexOf('const undeclaredRows = ')
+  assert(undeclaredAt >= 0, '找不到历史痕迹的取数（undeclaredRows）')
+  const undeclaredLine = source.slice(undeclaredAt, source.indexOf('\n', undeclaredAt))
+  assert(undeclaredLine.includes('row.declared !== true'),
+    '历史痕迹必须是「不是声明过的」那一半，两半才不重不漏')
+
+  // 痕迹列表要真的渲染 undeclaredRows，而不是复制一份主清单。
+  const traceAt = source.indexOf('const traceList = ')
+  assert(traceAt >= 0, '找不到历史痕迹列表 traceList')
+  const traceEnd = source.indexOf('const ', traceAt + 10)
+  assert(traceEnd > traceAt, '找不到 traceList 的结束边界')
+  assert(source.slice(traceAt, traceEnd).includes('undeclaredRows.map'),
+    '痕迹列表必须渲染 undeclaredRows')
+
+  // 痕迹不能默认展开，否则等于没折叠。
+  assert(/const \[showTraces, setShowTraces\] = useState\(false\)/.test(source),
+    '历史调用痕迹默认收起，不能让几十条脏数据占满首屏')
+  const foldAt = source.indexOf('fold(showTraces,')
+  assert(foldAt >= 0, '找不到痕迹折叠组的挂载点')
+  // 折叠组的标题与条数就写在这句调用的下一行，取三行即可，不去猜 `),\n` 的位置。
+  const foldCall = source.slice(foldAt).split('\n').slice(0, 3).join('\n')
+  assert(foldCall.includes('历史调用痕迹'), `痕迹折叠组标题必须点名，实际 ${foldCall}`)
+  assert(foldCall.includes('undeclaredRows.length'),
+    '折叠组标题要报条数，否则用户不知道里面有多少')
+
+  // 总额度卡必须说明这次的清单是按哪个来源核对的。
+  const noteAt = source.indexOf('.ofmq-total-note {')
+  assert(noteAt >= 0, '找不到 .ofmq-total-note 规则（来源核对说明）')
+  const noteRule = source.slice(noteAt, source.indexOf('}', noteAt))
+  assert(noteRule.includes('opacity'),
+    '来源核对说明是附注，必须压住权重，不能与金额抢视线')
+}
+
+// ── 凭证过期：账号全过期的渠道不能算「可用」，卡上要认账 ──────────────
+{
+  const cardAt = source.indexOf('function ChannelCard(')
+  assert(cardAt >= 0, '找不到 ChannelCard')
+  // 整个 client.js 缩进在导出函数里，所以下一个函数声明前面是缩进而不是行首。
+  const restAfterCard = source.slice(cardAt + 10)
+  const nextFn = restAfterCard.search(/\n\s+(?:async\s+)?function\s/)
+  assert(nextFn > 0, '找不到 ChannelCard 的结束边界')
+  const cardBody = restAfterCard.slice(0, nextFn)
+  assert(cardBody.includes('expiredAccounts'),
+    '渠道卡必须读取过期账号数，否则过期渠道会伪装成可用')
+  assert(cardBody.includes('已过期') || cardBody.includes('expired'),
+    '过期必须说成人话（凭证已过期 / 需重新登录），不能只给内部字段')
+}
+
 console.log('client-test PASS')

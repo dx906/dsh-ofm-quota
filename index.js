@@ -510,6 +510,15 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
   const endpointIndex = new Map()
   /** provider -> { accounts, enabled, nickname, expiresAt }，用于判断车道是否可用。 */
   const providerAccounts = new Map()
+  /**
+   * `provider -> Set<model>`：各个来源**自己声明**提供的接口。
+   *
+   * 只放内存，不落盘：它是「此刻」的事实，每次 syncCatalog 重算。落盘反而会让
+   * 重启后的第一屏读到上一次的旧清单，把已经消失的接口又显示回来。
+   */
+  const declaredModels = new Map()
+  /** 最近一次「按来源核对清单」的结果，给 buildStatus 用（同样只放内存）。 */
+  let lastReconcile = null
 
   function endpointKey(provider, model) {
     return `${provider}/${model}`
@@ -896,12 +905,35 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
     let total = 0
     // 本次 catalog 里真实存在的接口键，用于把「上游已经删掉」的条目清出索引。
     const live = new Set()
+    // 「来源声明的接口」= 有权威清单的来源自述它提供哪些 model。
+    //
+    // 本机只有两个来源能自述：Our Free Model 的 catalog.json（免费/EAC/Kilo
+    // 三条车道的 32 条），以及 WB Proxy 的 GET /v1/models（21 个）。其余
+    // provider（trae / loomy / codearts / qodercn / zcode …）是 DSH 侧的
+    // channel-pack 账号，本机没有任何清单能说明它们提供哪些模型——它们出现
+    // 在索引里只因为「被调用过」。
+    //
+    // 这张表就是「面板该显示哪些接口」的唯一依据：来源声明了才显示。
+    // 没有它，上游早就删掉的接口（如 codearts 的 deepseek-v4.1-flash）会
+    // 靠一条 8 天前的调用记录永远挂在面板上。
+    const declared = new Map()
+    const declare = (provider, model) => {
+      if (typeof provider !== 'string' || provider === '') return
+      if (typeof model !== 'string' || model === '') return
+      let set = declared.get(provider)
+      if (set === undefined) {
+        set = new Set()
+        declared.set(provider, set)
+      }
+      set.add(model)
+    }
     if (catalog !== null) {
       const endpoints = endpointsFromCatalog(catalog)
       total = endpoints.length
       for (const item of endpoints) {
         const key = endpointKey(item.provider, item.model)
         live.add(key)
+        declare(item.provider, item.model)
         const before = endpointIndex.has(key)
         upsertEndpoint(item.provider, item.model, {
           lane: item.lane,
@@ -936,6 +968,7 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
     // 保留最后一个账号的值，一个疑似失效的账号就能把整张卡误标「已停用」。
     // 正确做法：先按 provider 分组收集，再整体替换。
     let channelAccounts = 0
+    const now = Date.now()
     const grouped = new Map()
     for (const account of Array.isArray(channelState?.accounts) ? channelState.accounts : []) {
       if (account === null || typeof account !== 'object') continue
@@ -948,20 +981,41 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
         enabled: false,
         nickname: '',
         expiresAt: 0,
+        liveAccounts: 0,
+        expiredAccounts: 0,
+        expiredSince: 0,
       }
       bucket.accounts += 1
-      // 只要**有任意一个**启用的账号，这条车道就算可用。
-      if (account.enabled !== false) bucket.enabled = true
-      // 昵称/过期时间取「第一个启用账号」的，展示更贴近用户实际在用的那个。
-      if (bucket.nickname === '' && typeof account.nickname === 'string' && account.nickname !== '') {
+      const expiresAt = Number(account.expiresAt) || 0
+      // 「凭证过期」也是一个不可用维度。原来只看 `enabled`，于是三个 2026-10-27
+      // 就过期、187 小时没人续、8 天零调用的 codearts 账号仍被算作可用渠道，
+      // 连带把 codearts/deepseek-v4.1-flash 一直挂在面板上。
+      //
+      // refreshable 理论上能续命，但「能续」不等于「已续」——按现状算可用性是
+      // 在撒谎。规则：过期账号不计入可用；但只要**还有**未过期的启用账号，
+      // 这个 provider 仍算可用（loomy 就是一过期一有效，不能整组判死）。
+      const expired = expiresAt > 0 && expiresAt <= now
+      if (account.enabled !== false) {
+        if (expired) {
+          bucket.expiredAccounts += 1
+          if (bucket.expiredSince === 0 || expiresAt > bucket.expiredSince) bucket.expiredSince = expiresAt
+        } else {
+          bucket.liveAccounts += 1
+        }
+      }
+      // 昵称取「第一个启用且未过期」的账号，展示更贴近用户实际在用的那个。
+      if (bucket.nickname === '' && typeof account.nickname === 'string' && account.nickname !== '' && !expired) {
         bucket.nickname = account.nickname
       }
-      const expiresAt = Number(account.expiresAt) || 0
-      if (expiresAt > 0 && (bucket.expiresAt === 0 || expiresAt < bucket.expiresAt)) {
+      // expiresAt 只记「未来最近的一次过期」用于倒计时；已过期的进 expiredSince，
+      // 两者混在一起会让「还有 13 小时过期」显示成「已过期 187 小时」。
+      if (expiresAt > 0 && !expired && (bucket.expiresAt === 0 || expiresAt < bucket.expiresAt)) {
         bucket.expiresAt = expiresAt
       }
       grouped.set(provider, bucket)
     }
+    // 可用 = 至少还有一个没过期、没停用的账号。
+    for (const bucket of grouped.values()) bucket.enabled = bucket.liveAccounts > 0
     // 整体替换（而不是累加）：先清空，再写入本次同步的完整结果。
     providerAccounts.clear()
     for (const [provider, bucket] of grouped) providerAccounts.set(provider, bucket)
@@ -971,10 +1025,22 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
     // 放在这里而不是独立定时器里，是因为它必须发生在「索引刚被补齐」之后。
     let reconcile = null
     try {
-      reconcile = await reconcileEndpoints()
+      const probed = await reconcileEndpoints()
+      reconcile = probed.report
+      // 探测到的清单同样是「来源声明」：WB Proxy 说它只有这 21 个，那这 21 个
+      // 就是它提供的全部，别的一概不该以「可用接口」的身份出现。
+      for (const [provider, ids] of probed.live) {
+        if (ids === null || ids === undefined) continue
+        for (const model of ids) declare(provider, model)
+      }
     } catch (error) {
       reconcile = { at: Date.now(), probes: [], removed: [], reason: messageOf(error) }
     }
+    // 声明表只放内存：它是「此刻」的事实，每次同步重算。落盘反而会让重启后的
+    // 第一屏读到上一次的旧清单，把已经消失的接口又显示回来。
+    declaredModels.clear()
+    for (const [provider, models] of declared) declaredModels.set(provider, models)
+    lastReconcile = reconcile
     return {
       ok: catalog !== null,
       ...(catalog === null ? { reason: 'our-free-model/catalog.json 不存在（Our Free Model 未启动过）' } : {}),
@@ -1079,7 +1145,9 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
       removed,
     }
     ledger.update({ reconcile: report })
-    return report
+    // live 也一起带回去：syncCatalog 要把它当成「这个来源声明了哪些接口」的
+    // 依据。ledger 里只留计数——Set 不落盘，也不该落盘。
+    return { report, live: liveByProvider }
   }
 
   /**
@@ -2135,6 +2203,13 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
       rows.push({
         key: entry.key,
         provider: entry.provider,
+        /**
+         * 这个接口是不是某个来源自己声明提供的。
+         *   true  = 来源清单里确实有它（OFM catalog.json / WB Proxy /v1/models）
+         *   false = 只在本机被调用过；来源没声明它，或那个来源本机无法核对
+         * 面板主清单只该出现 true 的条目——「来源提供什么接口就显示什么接口」。
+         */
+        declared: declaredModels.get(entry.provider)?.has(entry.model) === true,
         model: entry.model,
         name: entry.displayName,
         // 不经过渠道包的车道（如 codebuddy-cli-cn、deepseek-web）用量不进
@@ -2167,6 +2242,12 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
           enabled: account.enabled === true,
           nickname: account.nickname,
           expiresAt: account.expiresAt,
+          /** 未过期的启用账号数：0 表示这组账号全部已过期或已停用。 */
+          liveAccounts: account.liveAccounts ?? 0,
+          /** 已过期（但仍 enabled）的账号数，用于「凭证已过期」提示。 */
+          expiredAccounts: account.expiredAccounts ?? 0,
+          /** 最近一次过期的时间点（0 = 没有过期账号）。 */
+          expiredSince: account.expiredSince ?? 0,
         },
         calls,
         failed: used?.failed ?? 0,
@@ -2205,8 +2286,19 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
     const snapshot = ledger.get().accounts ?? {}
     // 端点行只算一次，供「该渠道下有几个模型」用。
     const allRows = Array.isArray(endpointRows) ? endpointRows : buildEndpointRows()
+    // 只数「来源声明过」的模型。卡片上「N 个模型」说的是「这个渠道能提供多少
+    // 模型」，把历史调用痕迹也算进去只会虚高——codearts 那条 8 天前的记录会让
+    // 它显示「1 个模型」，而它其实一个都没在提供。
     const modelCount = new Map()
-    for (const row of allRows) modelCount.set(row.provider, (modelCount.get(row.provider) ?? 0) + 1)
+    // 来源自己声明的接口数（面板主清单里真正露面的那些）。与 modelCount 分开：
+    // modelCount 是索引里的全部条目（含调用痕迹），declaredCount 才是「来源说它有」。
+    const declaredCount = new Map()
+    for (const row of allRows) {
+      modelCount.set(row.provider, (modelCount.get(row.provider) ?? 0) + 1)
+      if (row.declared === true) {
+        declaredCount.set(row.provider, (declaredCount.get(row.provider) ?? 0) + 1)
+      }
+    }
     const cards = []
     const providers = new Set([...providerAccounts.keys(), ...Object.keys(snapshot)])
     for (const provider of providers) {
@@ -2253,6 +2345,12 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
         accountCount: accounts?.accounts ?? cachedRows.length,
         enabled: accounts === null ? cachedRows.length > 0 : accounts.enabled === true,
         expiresAt: accounts?.expiresAt ?? 0,
+        /** 未过期的启用账号数（0 = 这组账号全部过期或停用）。 */
+        liveAccounts: accounts?.liveAccounts ?? 0,
+        /** 已过期但仍 enabled 的账号数，卡上据此标「凭证已过期」。 */
+        expiredAccounts: accounts?.expiredAccounts ?? 0,
+        /** 最近一次过期的时间点（0 = 没有过期账号）。 */
+        expiredSince: accounts?.expiredSince ?? 0,
         quotaKnown: knownRows.length > 0,
         remaining,
         unit: cached?.unit ?? quotaUnitOf(provider, 'channel'),
@@ -2262,6 +2360,8 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
         packages: allPackages.filter(item => item.remaining > 0),
         // 这个渠道下有几个模型可用（只作为一行小字，不再每个模型占一行）。
         models: modelCount.get(provider) ?? 0,
+        /** 其中「来源自己声明提供」的条数；0 表示这个来源本机无法核对清单。 */
+        declaredModels: declaredCount.get(provider) ?? 0,
       })
     }
     return cards.sort((a, b) => {
@@ -2396,7 +2496,7 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
        * 因此删了几条。`probes[].ok === false` 表示这个源没探到——它的条目
        * 一条都没动，前端要如实说「无法核对」而不是「已核对」。
        */
-      reconcile: state.reconcile ?? null,
+      reconcile: lastReconcile,
       /** 逐日用量（最多 14 天），给侧栏画趋势用。 */
       daily: Array.isArray(state.daily) ? state.daily : [],
       /** 卡片的主视图：每个已登录渠道账号一行余额。见 buildChannelCards。 */
@@ -2421,6 +2521,10 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
       ],
       totals: {
         endpoints: rows.length,
+        /** 来源自己声明提供的接口数——面板主清单显示的就是这些。 */
+        declared: rows.filter(row => row.declared).length,
+        /** 只在历史调用记录里出现过、没有任何来源声明它的接口数。 */
+        undeclared: rows.filter(row => !row.declared).length,
         known: rows.filter(row => row.quotaKnown).length,
         blocked: rows.filter(row => row.blocked).length,
         calls: rows.reduce((sum, row) => sum + row.calls, 0),
