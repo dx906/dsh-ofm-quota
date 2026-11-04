@@ -6,6 +6,8 @@
 
 给 [DSH（DeepSeek Harness）](https://github.com/deepseek-ai) 上的 [Our Free Model](https://github.com/Ebony-Vinyl/dsh-our-free-model) 加上**接口配额管理**：实时统计每次对话真正落在哪个接口上、花了多少 token；额度耗尽时自动切到**同名模型的其他接口**。右侧栏多一张卡片，把「还剩多少」摊开给你看。
 
+> **0.2.0 起并入 dsh-credits-hub 的全部能力。** 原来分散在左侧栏「积分」页的东西——8788 面板的账户余额、OFM 渠道账号、已填的提供商密钥、一键领取每日积分——现在都搬进同一个右侧栏页签，与接口额度并列成三段。两个插件从此只需要装一个。
+
 > **官方路由默认不兜底。** DSH 内核自带的 `deepseek-account`（DeepSeek 官方账号）是**按量计费**的，和 Our Free Model 的免费车道是两套体系。本插件默认**不会**在你不知情时切过去——额度用尽就如实报错。想开兜底要显式配置 `officialFallback`；面板里官方路由永远单独标成「官方 · 计费」并沉底，不会混在免费车道里。
 
 [![test](https://github.com/dx906/dsh-ofm-quota/actions/workflows/test.yml/badge.svg)](https://github.com/dx906/dsh-ofm-quota/actions/workflows/test.yml)
@@ -65,12 +67,27 @@ DSH 原生右侧栏新增「接口额度」卡片，展示各渠道的**剩余�
 
 **余额是渠道账号的属性，不是模型的属性。** 同一渠道下的几十个模型共享一份积分池，所以卡片只画一张渠道卡（可展开看每个账号），而不是为每个模型重复同一个数字——后者只会得到满屏「额度未知」。模型级用量折叠在次级的「模型用量明细」里，默认收起。
 
+### 4. 一个页签，三段内容
+
+接口额度、积分、8788 看板合成同一个右侧栏页签，顶部切换。**没选中的段整段卸载**——额度段 4 秒轮询、积分段 30 秒轮询都随之停表，不会在后台空转。
+
+### 5. 会解释自己的自动切换
+
+自动兜底切了接口，你得知道它为什么切。卡片里有三块补充说明：
+
+- **同模型跨渠道对比**：同一模型挂在多个渠道上时（融合后这是常态），按「是否冷却 → 可用户额比例 → 近期失败率」排序，`★` 标出此刻该走的那条。
+- **余额预警**：任一渠道余额低于 `warnBelowPct`（默认 20%）时，面板顶部挂一条窄带。**只对能读到总额的账号生效**——没有分母就不算比例，不编数字。
+- **近 14 天趋势**：按天汇总的请求量柱状图，hover 看当天的 token 与错误数。
+
 ## 界面
 
-右侧栏 →**接口额度**：
+右侧栏 → **接口额度**。一个页签，顶部三段切换：
 
 ```
 ┌─ 接口额度 ────────────────────────┐
+│ 接口额度 │ 积分 │ 8788             │  ← 三段切换
+├───────────────────────────────────┤
+│ ⚠ 余额低于 20%  TRAE 8%           │  ← 预警窄带（可选）
 │ 讯飞 Loomy        剩余 4320 credits│
 │ Qoder CN          剩余  400 credits│
 │ 有道 LobsterAI    剩余  400 credits│
@@ -79,10 +96,24 @@ DSH 原生右侧栏新增「接口额度」卡片，展示各渠道的**剩余�
 │ Cline             余额未知          │
 │                                   │
 │ ▸ 模型用量明细 (12)                │
+│ ▸ 同模型跨渠道对比 (2)             │
+│ ▸ 近 14 天趋势                     │
 └───────────────────────────────────┘
 ```
 
+| 段 | 内容 | 数据来源 |
+|---|---|---|
+| **接口额度** | 渠道余额、模型用量、跨渠道对比、按天趋势 | OFM 落盘文件 + `credits.balances` RPC |
+| **积分** | 8788 账户积分、OFM 渠道账号、已填密钥，一键领取每日积分 | `ledger.json` + `our-free-model/subscriptions` + `cordis.patch.yml` + 8788 API |
+| **8788** | `http://127.0.0.1:8788` 用量看板整页嵌入 | 直连 iframe（见下） |
+
 `余额未知` 是**如实报告**，不是失败：Cline 没配凭据时，插件不会伪造一个 0（那会让你以为积分没了）。
+
+### 关于 8788 的嵌入方式
+
+8788 是一整页 SPA，登录令牌存在它**自己的 sessionStorage** 里。所以这里不打同源代理——代理改不了那个存储域，而代用户认证属越权。实测它没有发 `X-Frame-Options`，也没有 `CSP frame-ancestors`，浏览器允许直连嵌入，于是就是一个 `loading="lazy"` 的 iframe 指过去。
+
+它自己的登录闸门会在框里弹一次，照常登录即可。若 8788 没在跑，这一段就是空白——页面里留了「在新窗口打开」的兜底链接。
 
 ## 前置要求
 
@@ -108,7 +139,7 @@ mkdir -p "$DSH_HOME/profiles/desktop/vendor"
 pnpm pack --pack-destination "$DSH_HOME/profiles/desktop/vendor"
 
 # 2. 在 profile/package.json 的 dependencies 加一行：
-#    "dsh-ofm-quota": "file:./vendor/dsh-ofm-quota-0.1.1.tgz"
+#    "dsh-ofm-quota": "file:./vendor/dsh-ofm-quota-0.2.0.tgz"
 
 # 3. 在 profile/package.json 的 dsh.profile.bundles 末尾追加：
 #    "dsh-ofm-quota"
@@ -121,6 +152,8 @@ pnpm install --frozen-lockfile --offline --ignore-scripts
 > **改完 tarball 必须同步更新 `pnpm-lock.yaml` 里该包的 `integrity`**（sha512-base64），否则 `--frozen-lockfile` 会失败。同版本号时 pnpm 还会认为 `Already up to date`，需要先 `rm -rf node_modules/dsh-ofm-quota` 再 `--force`。
 
 装完**从托盘退出并重开 DSH**。
+
+> **开发时用 `link:` 更方便。** 打 tarball 那条路每改一行都要 `pnpm pack` → 拷进 vendor → `pnpm install` → 重启，四步。把 dependencies 写成 `"dsh-ofm-quota": "link:D:/AI/dsh-ofm-quota"` 之后，改代码只需重启 DSH（或用 dsh-unlag 刷新），省掉打包与安装。代价是 `pnpm-lock.yaml` 里记的是链接而不是 integrity，换机器要重装一次。
 
 > ⚠️ **不重启等于没装。** 运行中的宿主是旧代码——这一点在开发期间骗过我们一次：磁盘上明明修好了，行为却还是坏的。插件启动时会打一行 `[ofm-quota] loaded build=<hash>`，拿它确认版本。
 
@@ -227,6 +260,7 @@ agent/request        → loop 重跑本 step → 读出 pending → 改写 provi
   "maxSwitchesPerStep": 3,
   "cooldownMs": 900000,
   "windowHours": 24,
+  "warnBelowPct": 20,
   "officialFallback": null,
   "syncCatalog": true,
   "manualQuota": {}
@@ -241,6 +275,7 @@ agent/request        → loop 重跑本 step → 读出 pending → 改写 provi
 | `maxSwitchesPerStep` | `3` | 每 step 最多切换次数（防止链式循环） |
 | `cooldownMs` | `900000` | 失败接口冷却时长（15 分钟） |
 | `windowHours` | `24` | 用量统计窗口 |
+| `warnBelowPct` | `20` | 余额低于该百分比时在面板顶部提示。**`0` 关闭**。只对能读到 `total` 的账号生效 |
 | `officialFallback` | **`null`（关闭）** | 全部第三方不可用时的兜底路由。**官方按量计费，所以默认关**；开启请写真实 provider id：`{ "provider": "deepseek-account", "model": "deepseek-flash" }` |
 | `syncCatalog` | `true` | 启动时自动从 OFM catalog 同步接口清单 |
 | `manualQuota` | `{}` | 手填额度（真实读取优先，手填只兜底） |
@@ -261,6 +296,33 @@ agent/request        → loop 重跑本 step → 读出 pending → 改写 provi
 - `POST /api/ofm-quota/quota` `{provider, model, remaining, total}` — 给单个接口
 - `POST /api/ofm-quota/provider-quota` `{provider, remaining, total}` — 给整个渠道
 
+### credits：原 dsh-credits-hub 的配置
+
+上表是**运行期设置**（存在 `settings.json`，可热改）。下面这几个不一样：它们是**插件装载配置**，写在 profile 的 `cordis.patch.yml` 那一行 `config` 的 `credits` 子键里，键名与原 dsh-credits-hub 一字未改。
+
+```yaml
+- insert:
+    - id: ofm-quota
+      name: 'dsh-ofm-quota'
+      config:
+        credits:
+          wbBaseUrl: 'http://127.0.0.1:8788'
+          wbPanelPassword: 'admin'
+          cacheTtlMs: 15000
+          requestTimeoutMs: 20000
+          profile: desktop
+```
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `wbBaseUrl` | `http://127.0.0.1:8788` | 8788 面板地址 |
+| `wbPanelPassword` | `admin` | 8788 面板口令 |
+| `cacheTtlMs` | `15000` | 快照缓存时长 |
+| `requestTimeoutMs` | `20000` | 上游请求超时 |
+| `profile` | `desktop` | 读取的 profile 名 |
+
+**改这些必须重启 DSH**（或用 dsh-unlag 刷新）。cordis 的 auto reload 是关的，插件重载是手动的——按浏览器的刷新键没有任何用。
+
 ## HTTP API
 
 全部挂在 `/api/ofm-quota`（同源，与宿主 `/api` 同一信任围栏）：
@@ -278,6 +340,15 @@ agent/request        → loop 重跑本 step → 读出 pending → 改写 provi
 | POST | `/reset` | 清空用量与切换记录 |
 
 `/balances` 只接受**已知 provider**（静态 12 渠道表 + 已登录 / 已同步过的），避免被当成任意上游的探测跳板。
+
+另有一组挂在 `/api/credits-hub`（原 dsh-credits-hub 的路由，路径一字未改，所以旧的调用方不用跟着改）：
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| GET | `/status` | 积分页用：8788 账户、OFM 渠道账号、已填密钥、签到状态，带 `at` 采集时间 |
+| POST | `/claim` | 一键领取每日积分。响应里带 `results[]`（每个账号领没领到）与**领后的新快照** `snapshot` |
+
+`/claim` 只回答「领没领到」和一句 msg，**不回答「领到多少」**。想知道加了多少积分，前端拿领前领后两次快照按 uid 相减——这就是面板上那个 `+N` 徽标的来源。上游若滞后导致差值为 0，就什么都不显示。
 
 ## 额度可得性（实测结论，不是免责声明）
 
@@ -302,7 +373,7 @@ pnpm run test:client       # 仅浏览器半身
 pnpm run deadcode          # 死代码扫描
 ```
 
-`scripts/selftest.mjs`（host 半身，**17 组**）覆盖：三个钩子的真实 payload 形状与返回契约、同名备用接口解析（含官方路由及其旧别名必须被排除）、**官方兜底默认关闭 / 显式开启 / 必须能再关掉**、落盘文件同步（catalog 三种 id 形态 / 渠道账号 / token-ledger）、渠道余额 RPC（owner Peer 与非 owner 403 的对照）、**路由准入围栏的正反例**、**有界内存**（turn 表上限 512、路由表上限 256）、**额度来源优先级（真实读取压过手填）**、HTTP 路由、契约审计三条、**死代码审计四条**（账号累加 / 解除冷却 / 失败回写 / reset）。
+`scripts/selftest.mjs`（host 半身，**17 组**）覆盖：三个钩子的真实 payload 形状与返回契约、同名备用接口解析（含官方路由及其旧别名必须被排除）、**官方兜底默认关闭 / 显式开启 / 必须能再关掉**、落盘文件同步（catalog 三种 id 形态 / 渠道账号 / token-ledger）、渠道余额 RPC（owner Peer 与非 owner 403 的对照）、**路由准入围栏的正反例**、**有界内存**（turn 表上限 512、路由表上限 256）、**额度来源优先级（真实读取压过手填）**、**逐日趋势按天分桶且不并入跨天累计**、**余额预警阈值白名单（越界丢弃 / `0` 可关）**、HTTP 路由、契约审计三条、**死代码审计四条**（账号累加 / 解除冷却 / 失败回写 / reset）。
 
 `scripts/client-test.mjs` 覆盖：ModuleLoader 入口契约、tab 类型与两个 keyed 席位注册、组件在最小 props 下不抛错、**路由 URL 不得带前导斜杠**（反代前缀或 `dsh-app://` 壳下会 404/跨源）。
 

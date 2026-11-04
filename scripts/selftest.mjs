@@ -221,10 +221,24 @@ async function main() {
   assert.equal(response.status, 200)
   assert.equal(typeof response.body.enabled, 'boolean')
   assert.ok(Array.isArray(response.body.endpoints), 'status 应带 endpoints')
+  // 0.2.0 新增的两个字段必须默认就位：预警阈值（前端据此决定要不要提示）
+  // 与逐日趋势（前端据此刻柱状图）。缺一个，面板那两段就静默消失。
+  assert.equal(response.body.warnBelowPct, 20, 'status 应带默认预警阈值 20')
+  assert.ok(Array.isArray(response.body.daily), 'status.daily 必须是数组')
 
   const post = await callRoute(route.handler, 'POST', '/api/ofm-quota/settings', { autoSwitch: false })
   assert.equal(post.status, 200)
   assert.equal(post.body.settings.autoSwitch, false)
+
+  // 预警阈值的反向对照：越界值必须被丢弃（否则会写出一个永远触发的配置），
+  // 0 必须能写进去（否则开了就再也关不掉——officialFallback 踩过这个坑）。
+  const warnOver = await callRoute(route.handler, 'POST', '/api/ofm-quota/settings', { warnBelowPct: 150 })
+  assert.equal(warnOver.status, 200)
+  assert.equal(warnOver.body.settings.warnBelowPct, 20, '越界阈值必须被丢弃，不能落盘')
+  const warnOff = await callRoute(route.handler, 'POST', '/api/ofm-quota/settings', { warnBelowPct: 0 })
+  assert.equal(warnOff.body.settings.warnBelowPct, 0, '0 必须能关掉预警')
+  const warnBack = await callRoute(route.handler, 'POST', '/api/ofm-quota/settings', { warnBelowPct: 20 })
+  assert.equal(warnBack.body.settings.warnBelowPct, 20)
 
   const quota = await callRoute(route.handler, 'POST', '/api/ofm-quota/quota',
     { provider: 'trae', model: 'glm-5.3-flash', remaining: 0, total: 100 })
@@ -262,6 +276,15 @@ async function main() {
           reasoningTokens: 300, cacheReadTokens: 50, errors: 1,
         },
       },
+      // 第二天故意换一个模型：这样「按天分桶」被测到，而不是把同一条 key 的
+      // 两天数据累加成一条——`imported` 干的正是后者（它回答「这条接口一共用了
+      // 多少」），`daily` 才是画趋势用的。
+      '2026-10-22': {
+        'direct|trae|trae-1|glm-5.3-flash-thinking': {
+          requests: 58, inputTokens: 200000, outputTokens: 800,
+          reasoningTokens: 0, cacheReadTokens: 0, errors: 0,
+        },
+      },
     },
   }))
 
@@ -274,6 +297,16 @@ async function main() {
   assert.equal(syncResult.total, 5, '三种 id 形态应全部计入（2 entries + 2 sealIds + 1 kilo）')
   assert.equal(syncResult.channelAccounts, 2, '应读到两个渠道账号')
   assert.equal(syncResult.ledger.ok, true, 'token-ledger 应可导入')
+
+  // 逐日趋势：两天两条，各自只算自己那天。这是画柱状图的唯一依据——拿 imported
+  // 那些跨天累加的数字画趋势会得到一条永远上扬的假曲线。
+  assert.equal(syncResult.ledger.daily, 2, '应按天分桶：两天两条')
+  const dailyRows = sharedHome.runtime.buildStatus().daily
+  assert.equal(dailyRows.length, 2, 'status.daily 应带两条')
+  assert.equal(dailyRows[0].day, '2026-10-21', 'daily 必须按日期升序')
+  assert.equal(dailyRows[0].requests, 42, '第一天的 requests 不得被第二天并入')
+  assert.equal(dailyRows[1].day, '2026-10-22')
+  assert.equal(dailyRows[1].requests, 58)
 
   const homeRows = sharedHome.runtime.buildEndpointRows()
   const freeRow = homeRows.find(row => row.key === 'our-free-model/deepseek-v4.1-flash-free')

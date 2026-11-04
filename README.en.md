@@ -6,6 +6,8 @@
 
 Adds **endpoint quota management** to [Our Free Model](https://github.com/Ebony-Vinyl/dsh-our-free-model) on [DSH (DeepSeek Harness)](https://github.com/deepseek-ai): it reports, in real time, which endpoint each conversation actually lands on and how many tokens it spends, and when an endpoint runs dry it switches to **another endpoint serving the same model**. A card in the right sidebar lays out how much is left.
 
+> **As of 0.2.0 this absorbs all of dsh-credits-hub.** What used to live on a separate left-sidebar **Credits** page — 8788 panel account balances, OFM channel accounts, configured provider keys, one-click daily credit claim — now sits in the same right-sidebar tab, as three segments alongside endpoint quotas. One plugin instead of two.
+
 > **The official route is not a fallback by default.** DSH's built-in `deepseek-account` (the official DeepSeek account) is **billed per token** and is a different system from Our Free Model's free lanes. This plugin will **not** silently switch over to it — when you run out, it reports the failure honestly. Enabling the fallback is an explicit opt-in via `officialFallback`. In the panel, official routes are always labelled "official · billed" and sorted to the bottom, never mixed in with the free lanes.
 
 [![test](https://github.com/dx906/dsh-ofm-quota/actions/workflows/test.yml/badge.svg)](https://github.com/dx906/dsh-ofm-quota/actions/workflows/test.yml)
@@ -67,12 +69,27 @@ A new **Endpoint quotas** card in DSH's native right sidebar, showing each chann
 
 **Balance is a property of the channel account, not of the model.** The dozens of models under one channel share a single credit pool, so the card draws one row per channel (expandable to per-account detail) instead of repeating the same number for every model — which would only produce a wall of "quota unknown". Model-level usage is folded away in the secondary **Model usage detail** section, collapsed by default.
 
+### 4. One tab, three segments
+
+Endpoint quotas, credits, and the 8788 panel share one right-sidebar tab with a segmented switch on top. **The inactive segment is unmounted entirely** — the 4-second quota poll and the 30-second credits poll stop with it instead of spinning in the background.
+
+### 5. A failover that explains itself
+
+When the fallback switches endpoints you need to know why. Three blocks in the card answer that:
+
+- **Cross-channel comparison**: when one model hangs off several channels (routine after the merge), rows are ordered by *cooling down → usable balance ratio → recent failure rate*, with `★` marking the one that would be picked right now.
+- **Balance warning**: a narrow banner appears at the top when any channel drops below `warnBelowPct` (default 20%). **It only applies to accounts that report a total** — no denominator, no percentage, no invented number.
+- **14-day trend**: request volume per day as bars; hover for that day's tokens and errors.
+
 ## The UI
 
-Right sidebar → **Endpoint quotas**:
+Right sidebar → **Endpoint quotas**. One tab, three segments:
 
 ```
 ┌─ Endpoint quotas ──────────────────────┐
+│ Quotas │ Credits │ 8788                │  ← segmented switch
+├────────────────────────────────────────┤
+│ ⚠ below 20%  TRAE 8%                  │  ← warning strip (optional)
 │ iFlytek Loomy        4320 credits left │
 │ Qoder CN              400 credits left │
 │ Youdao LobsterAI      400 credits left │
@@ -81,10 +98,24 @@ Right sidebar → **Endpoint quotas**:
 │ Cline                  balance unknown │
 │                                        │
 │ ▸ Model usage detail (12)              │
+│ ▸ Cross-channel comparison (2)         │
+│ ▸ 14-day trend                         │
 └────────────────────────────────────────┘
 ```
 
+| Segment | Content | Data source |
+|---|---|---|
+| **Quotas** | Channel balances, model usage, cross-channel comparison, daily trend | OFM on-disk files + `credits.balances` RPC |
+| **Credits** | 8788 account credits, OFM channel accounts, configured keys, daily claim | `ledger.json` + `our-free-model/subscriptions` + `cordis.patch.yml` + the 8788 API |
+| **8788** | The `http://127.0.0.1:8788` usage dashboard, embedded whole | Direct iframe (see below) |
+
 `balance unknown` is **an honest report, not a failure**: when Cline has no credentials configured, the plugin does not fabricate a 0 — that would read as "your credits are gone".
+
+### How the 8788 panel is embedded
+
+8788 is a full-page SPA whose login token lives in **its own sessionStorage**. That rules out a same-origin proxy — a proxy cannot reach that storage domain, and authenticating on the user's behalf would overstep. It sends neither `X-Frame-Options` nor a `frame-ancestors` CSP, so the browser allows a direct embed: one `loading="lazy"` iframe pointed at it.
+
+Its own login gate pops up inside the frame the first time; log in there as usual. If 8788 is not running, the segment is blank, and there is an "open in a new window" link as the way out.
 
 ## Requirements
 
@@ -110,7 +141,7 @@ mkdir -p "$DSH_HOME/profiles/desktop/vendor"
 pnpm pack --pack-destination "$DSH_HOME/profiles/desktop/vendor"
 
 # 2. Add a line to the profile's package.json dependencies:
-#    "dsh-ofm-quota": "file:./vendor/dsh-ofm-quota-0.1.1.tgz"
+#    "dsh-ofm-quota": "file:./vendor/dsh-ofm-quota-0.2.0.tgz"
 
 # 3. Append to the end of dsh.profile.bundles in the profile's package.json:
 #    "dsh-ofm-quota"
@@ -123,6 +154,8 @@ pnpm install --frozen-lockfile --offline --ignore-scripts
 > **After changing the tarball you must update that package's `integrity` (sha512-base64) in `pnpm-lock.yaml`**, or `--frozen-lockfile` fails. With the same version number, pnpm will also consider itself `Already up to date`; `rm -rf node_modules/dsh-ofm-quota` first, then `--force`.
 
 Then **quit DSH from the tray and start it again**.
+
+> **While developing, `link:` is more convenient.** The tarball route costs four steps per line changed: `pnpm pack` → copy into vendor → `pnpm install` → restart. Writing `"dsh-ofm-quota": "link:D:/AI/dsh-ofm-quota"` in dependencies cuts that to a restart (or a dsh-unlag refresh). The trade-off is that `pnpm-lock.yaml` records a link rather than an integrity hash, so a fresh machine needs one reinstall.
 
 > ⚠️ **Not restarting means not installed.** The running host is still the old code — a trap that fooled us once during development: the fix was on disk, the behaviour was still broken. On startup the plugin logs `[ofm-quota] loaded build=<hash>`; use that line to confirm the version.
 
@@ -229,6 +262,7 @@ When `connection` is available, its `admit` decides; otherwise the plugin reprod
   "maxSwitchesPerStep": 3,
   "cooldownMs": 900000,
   "windowHours": 24,
+  "warnBelowPct": 20,
   "officialFallback": null,
   "syncCatalog": true,
   "manualQuota": {}
@@ -243,6 +277,7 @@ When `connection` is available, its `admit` decides; otherwise the plugin reprod
 | `maxSwitchesPerStep` | `3` | Maximum switches per step (prevents chains) |
 | `cooldownMs` | `900000` | Cooldown for a failed endpoint (15 minutes) |
 | `windowHours` | `24` | Usage statistics window |
+| `warnBelowPct` | `20` | Show a banner when a channel's balance falls below this percentage. **`0` disables it.** Only applies to accounts that report a `total` |
 | `officialFallback` | **`null` (off)** | Fallback route when all third parties are unavailable. **Off by default because the official route is billed per token**; to enable, use the real provider id: `{ "provider": "deepseek-account", "model": "deepseek-flash" }` |
 | `syncCatalog` | `true` | Sync the endpoint catalog from the OFM catalog at startup |
 | `manualQuota` | `{}` | Hand-entered quota (real reads win; manual is only a fallback) |
@@ -263,6 +298,33 @@ There are two more ways to enter quota by hand:
 - `POST /api/ofm-quota/quota` `{provider, model, remaining, total}` — for a single endpoint
 - `POST /api/ofm-quota/provider-quota` `{provider, remaining, total}` — for a whole channel
 
+### credits: the former dsh-credits-hub configuration
+
+The table above is **runtime settings** (stored in `settings.json`, editable while running). The keys below are different: they are **plugin loading configuration**, written under the `credits` sub-key of the `config` on the plugin's line in the profile's `cordis.patch.yml`. Their names are byte-for-byte those of the original dsh-credits-hub.
+
+```yaml
+- insert:
+    - id: ofm-quota
+      name: 'dsh-ofm-quota'
+      config:
+        credits:
+          wbBaseUrl: 'http://127.0.0.1:8788'
+          wbPanelPassword: 'admin'
+          cacheTtlMs: 15000
+          requestTimeoutMs: 20000
+          profile: desktop
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `wbBaseUrl` | `http://127.0.0.1:8788` | 8788 panel base URL |
+| `wbPanelPassword` | `admin` | 8788 panel password |
+| `cacheTtlMs` | `15000` | Snapshot cache lifetime |
+| `requestTimeoutMs` | `20000` | Upstream request timeout |
+| `profile` | `desktop` | Profile to read from |
+
+**Changing these requires a DSH restart** (or a dsh-unlag refresh). cordis auto-reload is off and plugin reload is manual — pressing the browser refresh key does nothing.
+
 ## HTTP API
 
 All under `/api/ofm-quota` (same-origin, sharing the host's `/api` trust fence):
@@ -280,6 +342,15 @@ All under `/api/ofm-quota` (same-origin, sharing the host's `/api` trust fence):
 | POST | `/reset` | Clear usage and switch history |
 
 `/balances` accepts only **known providers** (the static 12-channel table plus anything logged in or synced), so it can't be used as a probe against arbitrary upstreams.
+
+A second group sits under `/api/credits-hub` (the former dsh-credits-hub routes, paths unchanged, so existing callers keep working):
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/status` | Feeds the Credits segment: 8788 accounts, OFM channel accounts, configured keys, check-in state, plus the `at` collection time |
+| POST | `/claim` | One-click daily credit claim. The response carries `results[]` (per account: claimed or not) and the **post-claim snapshot** `snapshot` |
+
+`/claim` answers "did it claim" and a message — **never "how much was claimed"**. To show the gain, the client subtracts the pre- and post-claim snapshots per uid; that difference is where the `+N` badge comes from. If upstream lag makes the difference zero, nothing is shown at all.
 
 ## Quota availability (measured, not a disclaimer)
 
@@ -304,7 +375,7 @@ pnpm run test:client       # browser half only
 pnpm run deadcode          # dead-code scan
 ```
 
-`scripts/selftest.mjs` (host half, **17 groups**) covers: the real payload shapes and return contracts of all three hooks, same-name backup resolution (including the official route and its legacy alias, which must be excluded), **the official fallback being off by default / opt-in / and able to be turned off again**, on-disk sync (three id shapes in the catalog / channel accounts / token-ledger), the channel balance RPC (owner Peer versus a 403 for non-owners), **positive and negative cases for the route admission fence**, **bounded memory** (512 turn/step entries, 256 agent entries), **quota source precedence (a real read beats a manual entry)**, the HTTP routes, the three contract-audit cases, and the **four dead-code audit cases** (account accumulation / cooldown release / failure write-back / reset).
+`scripts/selftest.mjs` (host half, **17 groups**) covers: the real payload shapes and return contracts of all three hooks, same-name backup resolution (including the official route and its legacy alias, which must be excluded), **the official fallback being off by default / opt-in / and able to be turned off again**, on-disk sync (three id shapes in the catalog / channel accounts / token-ledger), the channel balance RPC (owner Peer versus a 403 for non-owners), **positive and negative cases for the route admission fence**, **bounded memory** (512 turn/step entries, 256 agent entries), **quota source precedence (a real read beats a manual entry)**, **the daily trend bucketing per day rather than folding into the cross-day total**, **the balance-warning threshold whitelist (out-of-range dropped, `0` allowed to disable)**, the HTTP routes, the three contract-audit cases, and the **four dead-code audit cases** (account accumulation / cooldown release / failure write-back / reset).
 
 `scripts/client-test.mjs` covers: the ModuleLoader entry contract, the tab type and the two keyed slot registrations, the component not throwing under minimal props, and **route URLs never carrying a leading slash** (which 404s or crosses origins behind a reverse-proxy prefix or inside a `dsh-app://` shell).
 

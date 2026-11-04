@@ -2,7 +2,28 @@
 #
 # 一行 insert 即挂载 Host 半身；浏览器半身由 package.json 的 dsh.client 声明，
 # 并绑定在 name 为裸包名的这一行上（子路径行不会携带半身）。
+#
+# 0.2.0 起，原 dsh-credits-hub 的 Host 半身（credits/host.js）也挂在这一行下面，
+# 不再单独安装。配置分两层：
+#   - 顶层字段：ofm-quota 自己的（enabled / autoSwitch / triggerCodes / warnBelowPct …）
+#   - credits 子键：原 dsh-credits-hub 的配置，键名一字未改，缺省即原默认值
+#
+# 注意：改本文件**不会**热重载（auto reload 是关的，插件重载是手动的）。要生效必须
+# 重启 DSH，或用 dsh-unlag 触发一次刷新；按浏览器的刷新键没用。
 - insert:
     - id: ofm-quota
       name: 'dsh-ofm-quota'
       config: {}
+      # 需要改配置时把 config 展开（全部可选，缺省即默认值）：
+      #
+      # config:
+      #   enabled: true
+      #   autoSwitch: true
+      #   warnBelowPct: 20           # 任一渠道余额低于该百分比就在面板顶部提示，0 = 关闭
+      #   officialFallback: null     # 官方路由兜底；null = 关闭（按量计费，别默认开）
+      #   credits:                   # 原 dsh-credits-hub 的配置
+      #     wbBaseUrl: 'http://127.0.0.1:8788'
+      #     wbPanelPassword: 'admin'
+      #     cacheTtlMs: 15000
+      #     requestTimeoutMs: 20000
+      #     profile: desktop
