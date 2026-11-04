@@ -83,6 +83,14 @@ window.__ModuleLoader__.load({
 .ofmq-bar-fill.gone { background:var(--dsw-alias-state-error-primary,#e05252); }
 .ofmq-empty { padding:16px 8px; text-align:center; font-size:12px; opacity:.6; line-height:1.7; }
 .ofmq-section { font-size:11px; opacity:.6; padding:6px 2px 0; letter-spacing:.02em; }
+/* 逐日柱状：条高按当窗口峰值归一，最小 3% 保证「有 0 之外的极小值」也看得见。 */
+.ofmq-spark { display:flex; align-items:flex-end; gap:2px; height:46px; padding:2px 2px 0; }
+.ofmq-spark-bar { flex:1 1 0; display:flex; align-items:flex-end; height:100%; min-width:0; }
+.ofmq-spark-bar i { display:block; width:100%; border-radius:2px 2px 0 0;
+  background:color-mix(in srgb, var(--dsw-alias-brand-primary,#4f6ef7) 75%, transparent); }
+.ofmq-spark-bar:hover i { background:var(--dsw-alias-brand-primary,#4f6ef7); }
+.ofmq-spark-axis { display:flex; justify-content:space-between; gap:6px;
+  font-size:10px; opacity:.45; padding:0 2px; font-variant-numeric:tabular-nums; }
 .ofmq-err { font-size:11px; opacity:.7; color:var(--dsw-alias-state-error-primary,#e05252); }
 .ofmq-kv { display:flex; justify-content:space-between; gap:8px; font-size:11px; opacity:.75; }
 .ofmq-switch { display:flex; align-items:center; gap:6px; font-size:11.5px; opacity:.85; }
@@ -495,6 +503,29 @@ window.__ModuleLoader__.load({
         ? createElement('div', { className: 'ofmq-empty' }, t('读取中…', 'loading…'))
         : createElement('div', null, channelList, modelList)
 
+      // 逐日趋势：status.daily 是 host 每次同步 token-ledger 时按天求和算好的。
+      // 没有数据整段不出现，不占位置。柱状而不是折线——右侧栏宽度画折线看不出拐点。
+      const daily = Array.isArray(status?.daily) ? status.daily : []
+      const peak = daily.reduce((max, item) => Math.max(max, Number(item.requests) || 0), 0)
+      const trend = daily.length === 0 ? null : createElement('div', null,
+        createElement('div', { className: 'ofmq-section' },
+          t(`近 ${daily.length} 天调用量`, `calls, last ${daily.length} days`)),
+        createElement('div', { className: 'ofmq-spark' },
+          daily.map(item => createElement('div', {
+            key: item.day,
+            className: 'ofmq-spark-bar',
+            title: `${item.day} · ${formatNumber(item.requests)} ${t('次', 'req')} · `
+              + `${formatNumber(item.input)} in / ${formatNumber(item.output)} out`
+              + (item.errors > 0 ? ` · ${item.errors} ${t('错', 'err')}` : ''),
+          }, createElement('i', {
+            style: { height: `${Math.max(3, Math.round(((Number(item.requests) || 0) / Math.max(1, peak)) * 100))}%` },
+          })))),
+        createElement('div', { className: 'ofmq-spark-axis' },
+          createElement('span', null, daily[0].day),
+          createElement('span', null, peak > 0 ? `${t('峰值', 'peak')} ${formatNumber(peak)}` : ''),
+          createElement('span', null, daily[daily.length - 1].day)),
+      )
+
       const recent = Array.isArray(status?.switches) && status.switches.length > 0
         ? createElement('div', null,
             createElement('div', { className: 'ofmq-section' }, t('最近切换', 'recent switches')),
@@ -523,6 +554,7 @@ window.__ModuleLoader__.load({
         notice !== '' ? createElement('div', { className: 'ofmq-kv' }, createElement('span', null, notice)) : null,
         body,
         error !== '' && status !== null ? createElement('div', { className: 'ofmq-err' }, error) : null,
+        trend,
         recent,
         failures,
       )

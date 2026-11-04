@@ -355,8 +355,16 @@ function createStore(dataDir, logger) {
     failures: [],
     /** 最近一次同步我们看到的 Our Free Model catalog 快照时间。 */
     catalogSyncedAt: 0,
-    /** 从 channel-pack 的 token-ledger 导入的逐接口用量：`provider/model` -> 当日累计。 */
+    /** 从 channel-pack 的 token-ledger 导入的逐接口用量：`provider/model` -> 累计值。 */
     imported: {},
+    /**
+     * 逐日用量序列（按天聚合，最多 14 天）：`[{ day, requests, input, output, errors }]`。
+     *
+     * 与 imported 并存而不是替换它：imported 的 key 是接口，同一接口跨天累加，
+     * day 只留最后一次循环的那一天——它回答「这条接口一共用了多少」，画不出趋势。
+     * 源文件本身是真逐日的，这里另存一份按天求和的结果。
+     */
+    daily: [],
     /** 最近一次导入 token-ledger 的时间。 */
     tokenLedgerAt: 0,
     /**
@@ -1050,8 +1058,24 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
         imported += 1
       }
     }
-    ledger.update({ imported: snapshot, tokenLedgerAt: Date.now() })
-    return { ok: true, imported, endpoints: Object.keys(snapshot).length }
+    // 逐日序列：按天把该天所有接口的四个量求和。只追加新字段，不动 imported 的语义。
+    const byDay = new Map()
+    for (const [day, rows] of Object.entries(days)) {
+      if (rows === null || typeof rows !== 'object') continue
+      const bucket = byDay.get(day) ?? { day, requests: 0, input: 0, output: 0, errors: 0 }
+      for (const value of Object.values(rows)) {
+        if (value === null || typeof value !== 'object') continue
+        bucket.requests += Number(value.requests) || 0
+        bucket.input += Number(value.inputTokens) || 0
+        bucket.output += Number(value.outputTokens) || 0
+        bucket.errors += Number(value.errors) || 0
+      }
+      byDay.set(day, bucket)
+    }
+    // 右侧栏只有一拃宽，14 根柱子已经是可读上限。
+    const daily = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day)).slice(-14)
+    ledger.update({ imported: snapshot, daily, tokenLedgerAt: Date.now() })
+    return { ok: true, imported, endpoints: Object.keys(snapshot).length, daily: daily.length }
   }
 
   /**
@@ -2153,6 +2177,8 @@ function createQuotaRuntime({ ctx, logger, config, store }) {
       officialFallback: currentSettings.officialFallback ?? null,
       catalogSyncedAt: state.catalogSyncedAt ?? 0,
       tokenLedgerAt: state.tokenLedgerAt ?? 0,
+      /** 逐日用量（最多 14 天），给侧栏画趋势用。 */
+      daily: Array.isArray(state.daily) ? state.daily : [],
       /** 卡片的主视图：每个已登录渠道账号一行余额。见 buildChannelCards。 */
       channels: buildChannelCards(rows),
       endpoints: rows,
